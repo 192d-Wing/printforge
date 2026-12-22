@@ -14,7 +14,8 @@ use std::time::Duration;
 use axum::Router;
 use axum::extract::ConnectInfo;
 use axum::routing::get;
-use axum::serve::ListenerExt;
+use pf_api_gateway::config::ConnectionConfig;
+use pf_api_gateway::connections;
 use pf_api_gateway::tls::{CertificateStore, TlsListener, server_config};
 use pf_common::config::TlsConfig;
 use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P256_SHA256, PKCS_ECDSA_P384_SHA384};
@@ -91,12 +92,13 @@ fn rsa(size: ::aws_lc_rs::rsa::KeySize) -> (String, String) {
 
 /// Serves a route that returns the peer address, as the rate limiter sees it.
 async fn serve(files: &Files) -> (SocketAddr, Arc<CertificateStore>) {
-    serve_behind(files, Vec::new()).await
+    serve_with(files, Vec::new(), ConnectionConfig::default()).await
 }
 
-async fn serve_behind(
+async fn serve_with(
     files: &Files,
     trusted_proxies: Vec<ipnet::IpNet>,
+    limits: ConnectionConfig,
 ) -> (SocketAddr, Arc<CertificateStore>) {
     let store = Arc::new(CertificateStore::load(&files.config()).unwrap());
     let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -104,19 +106,25 @@ async fn serve_behind(
     let listener = TlsListener::new(
         tcp,
         server_config(Arc::clone(&store)).unwrap(),
-        trusted_proxies,
+        trusted_proxies.clone(),
     )
     .unwrap();
-    let app = Router::new().route(
-        "/",
-        get(|ConnectInfo(peer): ConnectInfo<SocketAddr>| async move { peer.to_string() }),
-    );
-    tokio::spawn(async move {
-        axum::serve(
-            listener.tap_io(|_| {}),
-            app.into_make_service_with_connect_info::<SocketAddr>(),
+    let app = Router::new()
+        .route(
+            "/",
+            get(|ConnectInfo(peer): ConnectInfo<SocketAddr>| async move { peer.to_string() }),
         )
-        .await
+        .route("/healthz", get(|| async { "ok" }));
+    tokio::spawn(async move {
+        connections::serve(
+            listener,
+            app,
+            &limits,
+            trusted_proxies,
+            std::future::pending(),
+            Duration::ZERO,
+        )
+        .await;
     });
     (addr, store)
 }
@@ -289,7 +297,12 @@ async fn nist_sc5_unfinished_handshakes_are_limited_per_address() {
     let refused = tokio::time::timeout(Duration::from_secs(5), connect).await;
     assert!(refused.expect("not closed at once").is_err());
 
-    let (addr, _) = serve_behind(&files, vec!["127.0.0.0/8".parse().unwrap()]).await;
+    let (addr, _) = serve_with(
+        &files,
+        vec!["127.0.0.0/8".parse().unwrap()],
+        ConnectionConfig::default(),
+    )
+    .await;
     for _ in 0..64 {
         held.push(TcpStream::connect(addr).await.unwrap());
     }
@@ -378,4 +391,41 @@ async fn nist_sc17_renewed_certificate_is_picked_up() {
     assert!(store.reload().unwrap());
     Client::default().connect(addr, &new_cert).await.unwrap();
     assert!(Client::default().connect(addr, &old_cert).await.is_err());
+}
+
+/// Sends a request, and reads until the server closes the connection.
+async fn last_request(stream: &mut TlsStream<TcpStream>, path: &str) -> String {
+    let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    response
+}
+
+/// **NIST 800-53 Rev 5:** SC-5 — Denial-of-Service Protection
+/// Evidence: the connection limits and timeouts apply after the handshake.
+#[tokio::test]
+async fn nist_sc5_connections_are_limited_after_the_handshake() {
+    let (cert, key) = p384();
+    let files = Files::new(&cert, &key);
+    let limits = ConnectionConfig {
+        header_read_timeout_secs: 3,
+        idle_timeout_secs: 3,
+        max_connections: 2,
+        max_connections_per_client: 1,
+    };
+    let (addr, _) = serve_with(&files, Vec::new(), limits).await;
+    let connect = || Client::default().connect(addr, &cert);
+
+    let mut held = connect().await.unwrap();
+    let refused = last_request(&mut connect().await.unwrap(), "/").await;
+    assert!(refused.starts_with("HTTP/1.1 503"), "{refused}");
+    let probe = last_request(&mut connect().await.unwrap(), "/healthz").await;
+    assert!(probe.starts_with("HTTP/1.1 200"), "{probe}");
+
+    // The silent connection is closed, which makes room for another.
+    let closed = tokio::time::timeout(Duration::from_secs(10), held.read(&mut [0; 16])).await;
+    assert!(matches!(closed.expect("still open"), Ok(0) | Err(_)));
+    let served = last_request(&mut connect().await.unwrap(), "/").await;
+    assert!(served.starts_with("HTTP/1.1 200"), "{served}");
 }

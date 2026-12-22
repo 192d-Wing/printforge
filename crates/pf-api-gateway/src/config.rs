@@ -72,6 +72,100 @@ pub struct GatewayConfig {
     ///
     /// **NIST 800-53 Rev 5:** AU-3 — Content of Audit Records
     pub trusted_proxies: Vec<IpNet>,
+    /// Timeouts and limits of client connections.
+    pub connections: ConnectionConfig,
+}
+
+/// What a client can hold open. Applies after the TLS handshake, which has
+/// limits of its own.
+///
+/// **NIST 800-53 Rev 5:** SC-5 — Denial-of-Service Protection,
+/// SC-10 — Network Disconnect
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct ConnectionConfig {
+    /// Seconds a client has to send the headers of a request.
+    pub header_read_timeout_secs: u32,
+    /// Seconds a connection can stay open between requests, or without progress
+    /// while the client should read a response or send a request body. Transfers
+    /// that take longer must average 4 KiB per second.
+    pub idle_timeout_secs: u32,
+    /// Open connections in total.
+    pub max_connections: u16,
+    /// Open connections per client address, or per /64 for IPv6. The trusted
+    /// proxies are exempt.
+    pub max_connections_per_client: u16,
+}
+
+impl Default for ConnectionConfig {
+    fn default() -> Self {
+        Self {
+            header_read_timeout_secs: 10,
+            // Longer than the 60 seconds after which common proxies close idle
+            // connections, so that they do not reuse one that is being closed.
+            idle_timeout_secs: 75,
+            max_connections: 4096,
+            // Leaves room for an office behind one address.
+            max_connections_per_client: 256,
+        }
+    }
+}
+
+impl ConnectionConfig {
+    /// Reads the `PF_GW_*` variables listed at [`GatewayConfig::from_env`].
+    fn from_env() -> Result<Self, anyhow::Error> {
+        let mut cfg = Self::default();
+
+        if let Ok(v) = std::env::var("PF_GW_HEADER_READ_TIMEOUT") {
+            cfg.header_read_timeout_secs = v
+                .parse()
+                .map_err(|e| anyhow::anyhow!("invalid PF_GW_HEADER_READ_TIMEOUT '{v}': {e}"))?;
+        }
+
+        if let Ok(v) = std::env::var("PF_GW_IDLE_TIMEOUT") {
+            cfg.idle_timeout_secs = v
+                .parse()
+                .map_err(|e| anyhow::anyhow!("invalid PF_GW_IDLE_TIMEOUT '{v}': {e}"))?;
+        }
+
+        if let Ok(v) = std::env::var("PF_GW_MAX_CONNECTIONS") {
+            cfg.max_connections = v
+                .parse()
+                .map_err(|e| anyhow::anyhow!("invalid PF_GW_MAX_CONNECTIONS '{v}': {e}"))?;
+        }
+
+        if let Ok(v) = std::env::var("PF_GW_MAX_CONNECTIONS_PER_CLIENT") {
+            cfg.max_connections_per_client = v.parse().map_err(|e| {
+                anyhow::anyhow!("invalid PF_GW_MAX_CONNECTIONS_PER_CLIENT '{v}': {e}")
+            })?;
+        }
+
+        cfg.check()?;
+        Ok(cfg)
+    }
+
+    /// Checks that the limits let clients connect, and that one client cannot
+    /// take every connection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error that names the unusable setting.
+    pub fn check(&self) -> Result<(), anyhow::Error> {
+        for (name, value) in [
+            ("PF_GW_HEADER_READ_TIMEOUT", self.header_read_timeout_secs),
+            ("PF_GW_IDLE_TIMEOUT", self.idle_timeout_secs),
+            (
+                "PF_GW_MAX_CONNECTIONS_PER_CLIENT",
+                self.max_connections_per_client.into(),
+            ),
+        ] {
+            anyhow::ensure!(value > 0, "SC-5: {name} must be at least 1");
+        }
+        anyhow::ensure!(
+            self.max_connections > self.max_connections_per_client,
+            "SC-5: PF_GW_MAX_CONNECTIONS must be greater than PF_GW_MAX_CONNECTIONS_PER_CLIENT"
+        );
+        Ok(())
+    }
 }
 
 /// Configuration for the report artifact upload path.
@@ -160,6 +254,7 @@ impl Default for GatewayConfig {
             reports: ReportsConfig::default(),
             database: DatabaseConfig::default(),
             trusted_proxies: Vec::new(),
+            connections: ConnectionConfig::default(),
         }
     }
 }
@@ -232,16 +327,21 @@ impl GatewayConfig {
     /// | `PF_GW_RATE_LIMIT_PER_IP_RPS` | `rate_limit.per_ip_rps` | `100` |
     /// | `PF_GW_RATE_LIMIT_PER_IP_BURST` | `rate_limit.per_ip_burst` | `200` |
     /// | `PF_GW_TRUSTED_PROXIES` | `trusted_proxies` | `10.42.0.0/16,192.0.2.10/32` |
+    /// | `PF_GW_HEADER_READ_TIMEOUT` | `connections.header_read_timeout_secs` | `10` |
+    /// | `PF_GW_IDLE_TIMEOUT` | `connections.idle_timeout_secs` | `75` |
+    /// | `PF_GW_MAX_CONNECTIONS` | `connections.max_connections` | `4096` |
+    /// | `PF_GW_MAX_CONNECTIONS_PER_CLIENT` | `connections.max_connections_per_client` | `256` |
     ///
     /// The `PF_DB_*` variables are read by [`DatabaseConfig::from_env`].
     ///
     /// # Errors
     ///
     /// Returns an error if an environment variable is present but contains an
-    /// unparseable value.
+    /// unusable value.
     pub fn from_env() -> Result<Self, anyhow::Error> {
         let mut cfg = Self {
             database: DatabaseConfig::from_env()?,
+            connections: ConnectionConfig::from_env()?,
             ..Self::default()
         };
 
@@ -402,6 +502,36 @@ mod tests {
         assert!(tls_files(path(), None).is_err());
         assert!(tls_files(Some(String::new()), path()).is_err());
         assert!(!GatewayConfig::default().insecure_http);
+    }
+
+    #[test]
+    fn nist_sc5_connection_limits_cannot_be_turned_off() {
+        // NIST 800-53 Rev 5: SC-5 — Denial-of-Service Protection
+        // Evidence: zero is an error, and so is a client limit that lets one
+        // client take every connection.
+        let usable = ConnectionConfig::default();
+        assert!(usable.check().is_ok());
+        let unusable = [
+            ConnectionConfig {
+                header_read_timeout_secs: 0,
+                ..usable
+            },
+            ConnectionConfig {
+                idle_timeout_secs: 0,
+                ..usable
+            },
+            ConnectionConfig {
+                max_connections_per_client: 0,
+                ..usable
+            },
+            ConnectionConfig {
+                max_connections: usable.max_connections_per_client,
+                ..usable
+            },
+        ];
+        for config in unusable {
+            assert!(config.check().is_err(), "{config:?}");
+        }
     }
 
     #[test]

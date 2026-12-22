@@ -8,12 +8,13 @@
 //! limiting, request routing, input validation, and structured error
 //! responses. Built on `Axum`.
 //!
-//! **NIST 800-53 Rev 5 controls:** AC-3, AC-17, SC-8, SI-10, SI-11
+//! **NIST 800-53 Rev 5 controls:** AC-3, AC-17, SC-5, SC-8, SI-10, SI-11
 
 #![forbid(unsafe_code)]
 
 pub mod background;
 pub mod config;
+pub mod connections;
 pub mod error;
 pub mod middleware;
 pub mod reports_generator;

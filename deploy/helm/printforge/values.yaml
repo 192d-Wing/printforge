@@ -114,6 +114,23 @@ apiGateway:
   # it, because all clients would share a single rate limit and audit records
   # would name the proxy.
   trustedProxies: []
+  # -- What a client can hold open (NIST SC-5)
+  connections:
+    # -- Seconds a client has to send the headers of a request
+    headerReadTimeoutSecs: 10
+    # -- Seconds a connection can stay open without a request or progress. Keep
+    # it longer than the idle timeout of the proxies in front of the gateway.
+    idleTimeoutSecs: 75
+    # -- Open connections per replica, 65535 at most. Each needs up to about
+    # 100 KiB of memory, plus up to maxBodySize while a signed-in client sends a
+    # request body; raise resources.limits.memory along with it. The gateway logs
+    # a warning at startup if the container may not open enough files.
+    max: 4096
+    # -- Open connections per client address (per /64 for IPv6). Must be less
+    # than max. The trustedProxies are exempt. If a NodePort or load balancer
+    # hides client addresses, all users behind a node share this limit: set
+    # externalTrafficPolicy to Local on the service, or raise it.
+    maxPerClient: 256
   # -- Request body limits
   maxBodySize: 1048576        # 1 MiB
   maxUploadSize: 52428800     # 50 MiB
@@ -124,7 +141,7 @@ apiGateway:
       memory: 256Mi
     limits:
       cpu: "1"
-      memory: 512Mi
+      memory: 1Gi
   # -- Pod disruption budget
   podDisruptionBudget:
     enabled: true
