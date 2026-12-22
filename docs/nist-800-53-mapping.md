@@ -47,7 +47,7 @@ and commit convention for traceability.
 |----|---------|-------|--------|-------------|-------------|
 | IA-2 | Identification and Authentication | pf-auth, pf-api-gateway | oidc.rs, saml.rs, certificate.rs, login.rs | nist_ia2_ | sec(auth) |
 | IA-2(12) | Accept PIV Credentials | pf-auth | certificate.rs | nist_ia2_12_ | sec(auth) |
-| IA-5 | Authenticator Management | pf-auth | certificate.rs, ocsp.rs, crl.rs | nist_ia5_ | sec(auth) |
+| IA-5 | Authenticator Management | pf-auth | certificate.rs, ocsp.rs, crl.rs, jwt.rs | nist_ia5_ | sec(auth) |
 | IA-5(2) | PKI-Based Authentication | pf-auth | trust_store.rs | nist_ia5_2_ | sec(auth) |
 | IA-8 | Non-Organizational Users | pf-auth, pf-api-gateway | oidc.rs, saml.rs, login.rs | nist_ia8_ | sec(auth) |
 
@@ -57,7 +57,7 @@ and commit convention for traceability.
 |----|---------|-------|--------|-------------|-------------|
 | SC-8 | Transmission Confidentiality | pf-api-gateway, pf-driver-service | tls.rs | nist_sc8_ | sec(api-gateway) |
 | SC-12 | Cryptographic Key Management | pf-spool | key_store.rs, encryption.rs | nist_sc12_ | sec(spool) |
-| SC-13 | Cryptographic Protection | pf-common | crypto.rs | nist_sc13_ | sec(common) |
+| SC-13 | Cryptographic Protection | pf-common, pf-auth | crypto.rs, jwt.rs | nist_sc13_ | sec(common) |
 | SC-17 | PKI Certificates | pf-auth | trust_store.rs | nist_sc17_ | sec(auth) |
 | SC-28 | Protection of Info at Rest | pf-spool | encryption.rs | nist_sc28_ | sec(spool) |
 

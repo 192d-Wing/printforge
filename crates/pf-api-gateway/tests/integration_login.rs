@@ -107,7 +107,7 @@ async fn setup() -> Setup {
     )
     .unwrap()
     .unwrap();
-    let key = jsonwebtoken::DecodingKey::from_ed_pem(config.jwt.public_key_pem.as_bytes()).unwrap();
+    let key = pf_auth::jwt::verifying_key(config.jwt.public_key_pem.as_bytes()).unwrap();
     let app = build_router(AppState {
         config: Arc::new(config),
         jwt_decoding_key: Some(Arc::new(key)),

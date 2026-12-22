@@ -24,7 +24,7 @@ chrono = { workspace = true }
 # Auth-specific
 jsonwebtoken = { workspace = true }
 x509-parser = { workspace = true }
-ring = { workspace = true }
+aws-lc-rs = { workspace = true }
 secrecy = { workspace = true }
 lru = "0.19"
 url = { workspace = true }
@@ -44,7 +44,6 @@ proptest = { workspace = true }
 rcgen = { workspace = true }
 tokio-rustls = { workspace = true }
 wiremock = { workspace = true }
-aws-lc-rs = { workspace = true }
 
 [lints]
 workspace = true

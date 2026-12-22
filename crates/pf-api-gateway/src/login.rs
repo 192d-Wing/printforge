@@ -246,7 +246,7 @@ impl LoginService {
             })?
             .into();
         let signing_keys =
-            JwtKeyPair::from_ed25519_pem(&private_key, config.jwt.public_key_pem.as_bytes())
+            JwtKeyPair::from_p384_pem(&private_key, config.jwt.public_key_pem.as_bytes())
                 .map_err(explain)?;
 
         Ok(Some(Self {

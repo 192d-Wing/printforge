@@ -125,12 +125,16 @@ run_migrations() {
 # Session token keys (NIST SC-12). A new pair for every checkout.
 # ---------------------------------------------------------------------------
 create_keys() {
-    if [[ -s "$KEY_DIR/jwt-private-key" && -s "$KEY_DIR/jwt-public-key" ]]; then
+    # Keys from before the change to P-384 are replaced.
+    if [[ -s "$KEY_DIR/jwt-private-key" ]] &&
+        openssl pkey -pubin -in "$KEY_DIR/jwt-public-key" -noout -text 2>/dev/null | grep -q secp384r1; then
         return
     fi
     info "Creating the key pair for session tokens..."
     mkdir -p "$KEY_DIR"
-    (umask 077 && openssl genpkey -algorithm ed25519 -out "$KEY_DIR/jwt-private-key")
+    # macOS's LibreSSL needs the second option to name the curve.
+    (umask 077 && openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-384 \
+        -pkeyopt ec_param_enc:named_curve -out "$KEY_DIR/jwt-private-key")
     openssl pkey -in "$KEY_DIR/jwt-private-key" -pubout -out "$KEY_DIR/jwt-public-key"
     ok "Keys created in $KEY_DIR"
 }

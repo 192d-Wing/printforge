@@ -66,7 +66,7 @@ impl IntoResponse for AuthRejection {
 ///
 /// **NIST 800-53 Rev 5:** IA-5 — Authenticator Management
 pub trait HasJwtConfig {
-    /// Ed25519 public key used to verify JWT signatures. `None` means no key
+    /// P-384 public key used to verify JWT signatures. `None` means no key
     /// is configured and every request will be rejected.
     fn jwt_decoding_key(&self) -> Option<&DecodingKey>;
 
@@ -445,7 +445,7 @@ mod tests {
         use crate::jwt::tests::{bad_claim_sets, sign_claims, test_key_pair, valid_claims};
 
         let kp = test_key_pair();
-        let key = DecodingKey::from_ed_pem(kp.public_pem()).unwrap();
+        let key = kp.public_key().clone();
         let config = crate::config::JwtConfig::default();
         let check =
             |token: &str| validate_and_extract(token, &key, &config.issuer, &config.audience);

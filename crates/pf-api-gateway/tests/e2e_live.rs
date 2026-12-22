@@ -19,14 +19,13 @@
 //! - `PF_DB_*` pointing at that database, with `PF_DB_USER=printforge_gateway`
 
 mod common;
+mod keys;
 
 use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use base64::Engine;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, encode};
-use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde::{Deserialize, Serialize};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -64,7 +63,7 @@ async fn live_pool() -> sqlx::PgPool {
 }
 
 // ---------------------------------------------------------------------------
-// JWT helpers (local Ed25519 key pair, same pattern as integration_wired.rs)
+// JWT helpers (same pattern as integration_wired.rs)
 // ---------------------------------------------------------------------------
 
 /// JWT claims matching the `PrintForgeClaims` structure expected by the gateway.
@@ -79,37 +78,6 @@ struct TestClaims {
     jti: String,
     scope: String,
     roles: Vec<String>,
-}
-
-/// Generate an Ed25519 key pair and return (`encoding_key`, `decoding_key`, `public_pem`).
-fn generate_test_keys() -> (EncodingKey, DecodingKey, String) {
-    let rng = ring::rand::SystemRandom::new();
-    let pkcs8_doc = Ed25519KeyPair::generate_pkcs8(&rng).expect("keygen");
-    let pkcs8_bytes = pkcs8_doc.as_ref();
-
-    let private_pem = format!(
-        "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----",
-        base64::engine::general_purpose::STANDARD.encode(pkcs8_bytes)
-    );
-
-    let kp = Ed25519KeyPair::from_pkcs8(pkcs8_bytes).expect("parse pkcs8");
-    let public_key_bytes = kp.public_key().as_ref();
-
-    // Wrap the raw Ed25519 public key in SPKI DER encoding.
-    let mut spki = vec![
-        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
-    ];
-    spki.extend_from_slice(public_key_bytes);
-
-    let public_pem = format!(
-        "-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----",
-        base64::engine::general_purpose::STANDARD.encode(&spki)
-    );
-
-    let enc = EncodingKey::from_ed_pem(private_pem.as_bytes()).expect("encoding key");
-    let dec = DecodingKey::from_ed_pem(public_pem.as_bytes()).expect("decoding key");
-
-    (enc, dec, public_pem)
 }
 
 /// Issue a test JWT with the given subject EDIPI and roles.
@@ -127,7 +95,7 @@ fn issue_test_token(enc: &EncodingKey, sub: &str, roles: &[&str], exp_offset_sec
         roles: roles.iter().copied().map(ToString::to_string).collect(),
     };
 
-    let header = Header::new(Algorithm::EdDSA);
+    let header = Header::new(Algorithm::ES384);
     encode(&header, &claims, enc).expect("sign token")
 }
 
@@ -235,7 +203,7 @@ async fn e2e_list_users_from_database() {
         return;
     }
 
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = live_app_state(dec).await;
     let app = build_router(state);
 
@@ -292,7 +260,7 @@ async fn e2e_get_user_by_edipi() {
         return;
     }
 
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = live_app_state(dec).await;
     let app = build_router(state);
 
@@ -335,7 +303,7 @@ async fn e2e_health_check_with_services() {
         return;
     }
 
-    let (_enc, dec, _) = generate_test_keys();
+    let (_enc, dec) = keys::generate_test_keys();
     let state = live_app_state(dec).await;
     let app = build_router(state);
 
@@ -376,7 +344,7 @@ async fn e2e_every_read_endpoint_succeeds() {
     if !e2e_enabled() {
         return;
     }
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let app = build_router(live_app_state(dec).await);
 
     // Each path with the callers it admits; the others must get 403.
@@ -437,7 +405,7 @@ async fn e2e_job_lifecycle() {
     if !e2e_enabled() {
         return;
     }
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let app = build_router(live_app_state(dec).await);
     let submit = serde_json::json!({
         "document_name": "e2e.pdf",
@@ -482,7 +450,7 @@ async fn e2e_report_is_queued() {
     if !e2e_enabled() {
         return;
     }
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let app = build_router(live_app_state(dec).await);
     let request = serde_json::json!({
         "kind": "Utilization",
@@ -526,7 +494,7 @@ async fn nist_ac6_site_admin_cannot_escalate() {
     if !e2e_enabled() {
         return;
     }
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let app = build_router(live_app_state(dec).await);
 
     for uri in [
@@ -562,7 +530,7 @@ async fn nist_au12_requests_are_stored() {
     if !e2e_enabled() {
         return;
     }
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = live_app_state(dec).await;
     let pool = state.db.clone().expect("pool");
     let app = build_router(state);
@@ -623,7 +591,7 @@ async fn nist_au3_role_change_records_what_changed() {
     if !e2e_enabled() {
         return;
     }
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = live_app_state(dec).await;
     let pool = state.db.clone().expect("pool");
     let app = build_router(state);
@@ -672,7 +640,7 @@ async fn e2e_background_jobs() {
     if !e2e_enabled() {
         return;
     }
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = live_app_state(dec).await;
     let app = build_router(state.clone());
 
@@ -729,7 +697,7 @@ async fn nist_au12_hostile_input_cannot_suppress_or_flood_records() {
     if !e2e_enabled() {
         return;
     }
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = live_app_state(dec).await;
     let pool = state.db.clone().expect("pool");
     let sink = state.audit_sink.clone().expect("sink");
@@ -792,7 +760,7 @@ async fn nist_ia2_sign_in_works_with_the_application_role() {
     let pool = live_pool().await;
     let idp = common::Idp::start().await;
     let config = Arc::new(idp.gateway_config());
-    let key = DecodingKey::from_ed_pem(config.jwt.public_key_pem.as_bytes()).unwrap();
+    let key = pf_auth::jwt::verifying_key(config.jwt.public_key_pem.as_bytes()).unwrap();
     let state = AppState::with_database(config, Some(Arc::new(key)), pool.clone(), pool.clone())
         .expect("application state");
     let app = build_router(state);

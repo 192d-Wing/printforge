@@ -6,9 +6,7 @@
 use std::path::PathBuf;
 
 use aws_lc_rs::encoding::AsDer;
-use aws_lc_rs::signature::{
-    ECDSA_P384_SHA384_FIXED_SIGNING, EcdsaKeyPair, Ed25519KeyPair, KeyPair,
-};
+use aws_lc_rs::signature::{ECDSA_P384_SHA384_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -95,7 +93,7 @@ impl Idp {
 
     /// Gateway settings that use this provider and a fresh signing key.
     pub fn gateway_config(&self) -> GatewayConfig {
-        let pair = Ed25519KeyPair::generate().unwrap();
+        let pair = EcdsaKeyPair::generate(&ECDSA_P384_SHA384_FIXED_SIGNING).unwrap();
         let private: PathBuf =
             std::env::temp_dir().join(format!("pf-login-test-{}.pem", uuid::Uuid::new_v4()));
         let der = pair.to_pkcs8v1().unwrap();

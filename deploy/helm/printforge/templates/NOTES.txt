@@ -10,7 +10,7 @@ IMPORTANT: Before this deployment is production-ready, you MUST:
   1. Replace placeholder secrets:
      - {{ include "printforge.fullname" . }}-postgresql  (database password)
      - {{ include "printforge.fullname" . }}-rustfs       (S3 credentials)
-     - {{ include "printforge.fullname" . }}-jwt          (Ed25519 public key)
+     - {{ include "printforge.fullname" . }}-jwt          (P-384 public key)
 
   2. Provision TLS certificates:
      {{- if .Values.tls.certManager.enabled }}

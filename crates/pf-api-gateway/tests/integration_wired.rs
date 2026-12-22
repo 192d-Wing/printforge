@@ -9,16 +9,16 @@
 //! flow and a mock in-memory `UserService`, verifying end-to-end behavior
 //! of the `/api/v1/users` routes.
 
+mod keys;
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use base64::Engine;
 use chrono::Utc;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, encode};
-use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde::{Deserialize, Serialize};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -55,36 +55,6 @@ struct TestClaims {
     roles: Vec<String>,
 }
 
-/// Generate an Ed25519 key pair and return the encoding key, decoding key, and public PEM.
-fn generate_test_keys() -> (EncodingKey, DecodingKey, String) {
-    let rng = ring::rand::SystemRandom::new();
-    let pkcs8_doc = Ed25519KeyPair::generate_pkcs8(&rng).expect("keygen");
-    let pkcs8_bytes = pkcs8_doc.as_ref();
-
-    let private_pem = format!(
-        "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----",
-        base64::engine::general_purpose::STANDARD.encode(pkcs8_bytes)
-    );
-
-    let kp = Ed25519KeyPair::from_pkcs8(pkcs8_bytes).expect("parse pkcs8");
-    let public_key_bytes = kp.public_key().as_ref();
-
-    let mut spki = vec![
-        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
-    ];
-    spki.extend_from_slice(public_key_bytes);
-
-    let public_pem = format!(
-        "-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----",
-        base64::engine::general_purpose::STANDARD.encode(&spki)
-    );
-
-    let enc = EncodingKey::from_ed_pem(private_pem.as_bytes()).expect("encoding key");
-    let dec = DecodingKey::from_ed_pem(public_pem.as_bytes()).expect("decoding key");
-
-    (enc, dec, public_pem)
-}
-
 /// Issue a test JWT with the given subject EDIPI, roles, and expiry offset.
 fn issue_test_token(enc: &EncodingKey, sub: &str, roles: &[&str], exp_offset_secs: i64) -> String {
     let now = chrono::Utc::now().timestamp();
@@ -100,7 +70,7 @@ fn issue_test_token(enc: &EncodingKey, sub: &str, roles: &[&str], exp_offset_sec
         roles: roles.iter().copied().map(ToString::to_string).collect(),
     };
 
-    let header = Header::new(Algorithm::EdDSA);
+    let header = Header::new(Algorithm::ES384);
     encode(&header, &claims, enc).expect("sign token")
 }
 
@@ -258,7 +228,7 @@ async fn body_bytes(resp: axum::http::Response<Body>) -> Vec<u8> {
 #[tokio::test]
 async fn wired_list_users_returns_preloaded_users() {
     let svc = mock_user_service();
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = wired_test_state_with_key(Some(svc), dec);
     let app = build_router(state);
 
@@ -286,7 +256,7 @@ async fn wired_list_users_returns_preloaded_users() {
 #[tokio::test]
 async fn wired_get_user_returns_specific_user() {
     let svc = mock_user_service();
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = wired_test_state_with_key(Some(svc), dec);
     let app = build_router(state);
 
@@ -310,7 +280,7 @@ async fn wired_get_user_returns_specific_user() {
 #[tokio::test]
 async fn wired_get_nonexistent_user_returns_404() {
     let svc = mock_user_service();
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = wired_test_state_with_key(Some(svc), dec);
     let app = build_router(state);
 
@@ -328,7 +298,7 @@ async fn wired_get_nonexistent_user_returns_404() {
 #[tokio::test]
 async fn wired_update_roles_persists() {
     let svc = mock_user_service();
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = wired_test_state_with_key(Some(svc), dec);
     let app = build_router(state.clone());
 
@@ -354,7 +324,7 @@ async fn wired_update_roles_persists() {
 #[tokio::test]
 async fn wired_suspend_user_succeeds() {
     let svc = mock_user_service();
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = wired_test_state_with_key(Some(svc), dec);
     let app = build_router(state);
 
@@ -377,7 +347,7 @@ async fn wired_suspend_user_succeeds() {
 
 #[tokio::test]
 async fn wired_user_route_returns_503_without_service() {
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = wired_test_state_with_key(None, dec);
     let app = build_router(state);
 
@@ -397,7 +367,7 @@ async fn nist_ac2_list_users_requires_admin() {
     // NIST 800-53 Rev 5: AC-2 — Account Management
     // Evidence: A user with only the User role cannot list all users.
     let svc = mock_user_service();
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = wired_test_state_with_key(Some(svc), dec);
     let app = build_router(state);
 
@@ -417,7 +387,7 @@ async fn nist_ac3_user_cannot_suspend_others() {
     // NIST 800-53 Rev 5: AC-3 — Access Enforcement
     // Evidence: A user with only the User role cannot suspend another user.
     let svc = mock_user_service();
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = wired_test_state_with_key(Some(svc), dec);
     let app = build_router(state);
 
@@ -459,7 +429,7 @@ async fn status_of(
 async fn nist_ac2_suspension_applies_to_tokens_already_issued() {
     // NIST 800-53 Rev 5: AC-2(3) — Disable Accounts
     // Evidence: a valid token stops working once its account is suspended.
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = wired_test_state_with_key(Some(mock_user_service()), dec);
     let admin = issue_test_token(&enc, "1234567890", &["FleetAdmin"], 3600);
     let target = issue_test_token(&enc, "0987654321", &["User"], 3600);
@@ -479,7 +449,7 @@ async fn nist_ac6_token_roles_the_account_lost_are_ignored() {
     // NIST 800-53 Rev 5: AC-6 — Least Privilege
     // Evidence: a FleetAdmin token for an account that holds only User gives
     // no admin access, on either set of routes.
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = wired_test_state_with_key(Some(mock_user_service()), dec);
     let token = issue_test_token(&enc, "0987654321", &["User", "FleetAdmin"], 3600);
     for uri in ["/api/v1/users", "/api/v1/admin/users"] {
@@ -491,7 +461,7 @@ async fn nist_ac6_token_roles_the_account_lost_are_ignored() {
 #[tokio::test]
 async fn nist_ac5_admin_cannot_change_own_roles() {
     // NIST 800-53 Rev 5: AC-5 — Separation of Duties
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = wired_test_state_with_key(Some(mock_user_service()), dec);
     let token = issue_test_token(&enc, "1234567890", &["FleetAdmin"], 3600);
     let body = r#"{"user_id": "1234567890", "roles": ["Auditor"], "reason": "test"}"#;
@@ -508,7 +478,7 @@ async fn nist_ac5_admin_cannot_change_own_roles() {
 async fn nist_ac3_printer_token_is_not_an_api_token() {
     // NIST 800-53 Rev 5: AC-3 — Access Enforcement
     // Evidence: a token issued to release jobs at one printer opens no route.
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = wired_test_state_with_key(Some(mock_user_service()), dec);
     let now = Utc::now().timestamp();
     let claims = TestClaims {
@@ -522,7 +492,7 @@ async fn nist_ac3_printer_token_is_not_an_api_token() {
         scope: "printer_release".to_string(),
         roles: vec!["FleetAdmin".to_string()],
     };
-    let token = encode(&Header::new(Algorithm::EdDSA), &claims, &enc).unwrap();
+    let token = encode(&Header::new(Algorithm::ES384), &claims, &enc).unwrap();
     let status = status_of(&state, &token, "GET", "/api/v1/users", "").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
@@ -530,7 +500,7 @@ async fn nist_ac3_printer_token_is_not_an_api_token() {
 #[tokio::test]
 async fn nist_sc5_oversized_body_is_refused() {
     // NIST 800-53 Rev 5: SC-5 — Denial-of-Service Protection
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let state = wired_test_state_with_key(Some(mock_user_service()), dec);
     let token = issue_test_token(&enc, "1234567890", &["User"], 3600);
     let body = format!(r#"{{"document_name": "{}"}}"#, "a".repeat(1_100_000));
@@ -563,7 +533,7 @@ async fn nist_au5_change_is_refused_when_it_cannot_be_audited() {
     // NIST 800-53 Rev 5: AU-5 — Response to Audit Logging Process Failures
     // Evidence: with the audit store down, a suspension does not happen.
     let users = mock_user_service();
-    let (enc, dec, _) = generate_test_keys();
+    let (enc, dec) = keys::generate_test_keys();
     let mut state = wired_test_state_with_key(Some(users.clone()), dec);
     state.audit_sink = Some(Arc::new(FailingSink));
     let token = issue_test_token(&enc, "1234567890", &["FleetAdmin"], 3600);

@@ -29,7 +29,7 @@ use pf_user_provisioning::{ProvisioningError, UserService, UserStatus};
 /// when its handle is `None`.
 #[derive(Clone)]
 pub struct AdminState {
-    /// Ed25519 public key for JWT signature verification.
+    /// P-384 public key for JWT signature verification.
     /// `None` disables authentication — every request will be rejected.
     ///
     /// **NIST 800-53 Rev 5:** IA-5 — Authenticator Management
