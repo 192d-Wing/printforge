@@ -52,6 +52,39 @@ spec:
                 secretKeyRef:
                   name: {{ include "printforge.fullname" . }}-jwt
                   key: jwt-public-key
+            {{- with .Values.apiGateway.login }}
+            {{- if .oidc.issuerUrl }}
+            - name: PF_AUTH_OIDC_ISSUER_URL
+              value: {{ .oidc.issuerUrl | quote }}
+            - name: PF_AUTH_OIDC_CLIENT_ID
+              value: {{ required "apiGateway.login.oidc.clientId is required for sign-in" .oidc.clientId | quote }}
+            - name: PF_AUTH_OIDC_REDIRECT_URI
+              value: {{ required "apiGateway.login.oidc.redirectUri is required for sign-in" .oidc.redirectUri | quote }}
+            - name: PF_AUTH_OIDC_SCOPES
+              value: {{ .oidc.scopes | quote }}
+            - name: PF_AUTH_OIDC_EDIPI_CLAIM
+              value: {{ .oidc.edipiClaim | quote }}
+            {{- if .oidc.clientSecret }}
+            - name: PF_AUTH_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .oidc.clientSecret }}
+                  key: oidc-client-secret
+            {{- end }}
+            {{- if .oidc.caSecret }}
+            - name: PF_AUTH_OIDC_CA_FILE
+              value: /etc/printforge/oidc-ca/ca.crt
+            {{- end }}
+            - name: PF_GW_JWT_PRIVATE_KEY_FILE
+              value: /etc/printforge/jwt-signing/jwt-private-key
+            - name: PF_AUTH_SESSION_TTL_SECS
+              value: {{ .sessionTtlSecs | int64 | quote }}
+            {{- with .roleMappings }}
+            - name: PF_AUTH_ROLE_MAPPINGS
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- range $key, $value := .Values.apiGateway.env }}
             - name: {{ $key }}
               value: {{ $value | quote }}
@@ -69,6 +102,16 @@ spec:
             - name: db-ca
               mountPath: /etc/printforge/db-ca
               readOnly: true
+            {{- end }}
+            {{- if .Values.apiGateway.login.oidc.issuerUrl }}
+            - name: jwt-signing-key
+              mountPath: /etc/printforge/jwt-signing
+              readOnly: true
+            {{- if .Values.apiGateway.login.oidc.caSecret }}
+            - name: oidc-ca
+              mountPath: /etc/printforge/oidc-ca
+              readOnly: true
+            {{- end }}
             {{- end }}
             - name: tmp
               mountPath: /tmp
@@ -114,6 +157,26 @@ spec:
           secret:
             secretName: {{ .Values.postgresql.tls.caSecret }}
             optional: false
+        {{- end }}
+        {{- if .Values.apiGateway.login.oidc.issuerUrl }}
+        {{- $signing := required "apiGateway.login.signingKeySecret must name a secret with the key jwt-private-key (NIST SC-12)" .Values.apiGateway.login.signingKeySecret }}
+        {{- if eq $signing (printf "%s-jwt" (include "printforge.fullname" .)) }}
+        {{- fail "apiGateway.login.signingKeySecret must not be the secret with the public key: other services can read it (NIST SC-12)" }}
+        {{- end }}
+        - name: jwt-signing-key
+          secret:
+            secretName: {{ $signing }}
+            optional: false
+            defaultMode: 0440
+            items:
+              - key: jwt-private-key
+                path: jwt-private-key
+        {{- if .Values.apiGateway.login.oidc.caSecret }}
+        - name: oidc-ca
+          secret:
+            secretName: {{ .Values.apiGateway.login.oidc.caSecret }}
+            optional: false
+        {{- end }}
         {{- end }}
         - name: tmp
           emptyDir:

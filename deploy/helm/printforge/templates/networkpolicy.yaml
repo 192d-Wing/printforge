@@ -6,7 +6,7 @@
 {{- if .Values.networkPolicy.enabled }}
 ---
 # API Gateway: accepts ingress from external (Ingress controller) and
-# cache nodes; egresses to PostgreSQL, NATS, RustFS.
+# cache nodes; egresses to PostgreSQL, NATS, RustFS and the identity provider.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -59,6 +59,22 @@ spec:
       ports:
         - port: 9000
           protocol: TCP
+    {{- with .Values.apiGateway.login.oidc }}
+    {{- if .issuerUrl }}
+    {{- if not .egress.cidrs }}
+    {{- fail "apiGateway.login.oidc.egress.cidrs must list the provider's addresses (NIST SC-7)" }}
+    {{- end }}
+    # Identity provider
+    - ports:
+        - port: {{ .egress.port }}
+          protocol: TCP
+      to:
+        {{- range .egress.cidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+    {{- end }}
+    {{- end }}
     # DNS resolution
     - ports:
         - port: 53

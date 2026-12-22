@@ -207,8 +207,15 @@ impl UserRepository for PgUserRepository {
                 .await
             })
         })
-        .map_err(|e| ProvisioningError::Repository {
-            detail: format!("insert failed: {e}"),
+        .map_err(|e| {
+            if e.as_database_error()
+                .is_some_and(sqlx::error::DatabaseError::is_unique_violation)
+            {
+                return ProvisioningError::Conflict;
+            }
+            ProvisioningError::Repository {
+                detail: format!("insert failed: {e}"),
+            }
         })?;
 
         Ok(())
@@ -304,6 +311,49 @@ impl UserRepository for PgUserRepository {
         })
         .map_err(|e| ProvisioningError::Repository {
             detail: format!("role update failed: {e}"),
+        })?;
+
+        Ok(result.rows_affected() > 0)
+    }
+
+    fn record_login(
+        &self,
+        user: &ProvisionedUser,
+        expected: &[Role],
+    ) -> Result<bool, ProvisioningError> {
+        let to_json = |what: &str, value: Result<serde_json::Value, serde_json::Error>| {
+            value.map_err(|e| ProvisioningError::Repository {
+                detail: format!("failed to serialize {what}: {e}"),
+            })
+        };
+        let roles = to_json("roles", serde_json::to_value(&user.roles))?;
+        let expected = to_json("roles", serde_json::to_value(expected))?;
+        let cost_centers = to_json("cost centers", serde_json::to_value(&user.cost_centers))?;
+
+        // The status is checked by the statement itself: a separate check
+        // could miss a suspension made at the same moment.
+        let result = tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(
+                sqlx::query(
+                    "UPDATE users SET display_name = $1, organization = $2, site_id = $3, \
+                     roles_json = $4, cost_centers_json = $5, updated_at = $6, \
+                     last_login_at = $7 \
+                     WHERE edipi = $8 AND status = 'Active' AND roles_json = $9",
+                )
+                .bind(&user.display_name)
+                .bind(&user.organization)
+                .bind(&user.site_id)
+                .bind(&roles)
+                .bind(&cost_centers)
+                .bind(user.updated_at)
+                .bind(user.last_login_at)
+                .bind(user.edipi.as_str())
+                .bind(&expected)
+                .execute(&self.pool),
+            )
+        })
+        .map_err(|e| ProvisioningError::Repository {
+            detail: format!("login update failed: {e}"),
         })?;
 
         Ok(result.rows_affected() > 0)

@@ -134,7 +134,7 @@ pub async fn audit_mw(
             sink.record(AuditEvent {
                 id: Uuid::now_v7(),
                 timestamp,
-                actor: actor.clone(),
+                actor: Some(actor.clone()),
                 action: event_kind(&method, &route, status),
                 target: audit_target(&method, &path),
                 outcome: if status.is_client_error() || status.is_server_error() {
@@ -211,7 +211,7 @@ pub async fn audit_intent_mw(
     let event = AuditEvent {
         id: Uuid::now_v7(),
         timestamp: Utc::now(),
-        actor: identity.edipi,
+        actor: Some(identity.edipi),
         action: EventKind::AuthSuccess,
         target: audit_target(&parts.method, path),
         outcome: Outcome::Success,
@@ -235,7 +235,7 @@ pub async fn audit_intent_mw(
 /// Links the two records of one request. Generated here, because the request
 /// ID may be chosen by the client and repeated.
 #[derive(Debug, Clone, Copy)]
-struct AuditCorrelation(Uuid);
+pub(crate) struct AuditCorrelation(Uuid);
 
 impl Default for AuditCorrelation {
     fn default() -> Self {
@@ -244,7 +244,7 @@ impl Default for AuditCorrelation {
 }
 
 /// Adds the fields common to both records of a request to `payload`.
-fn event_payload(
+pub(crate) fn event_payload(
     mut payload: serde_json::Map<String, serde_json::Value>,
     phase: &str,
     request_id: Uuid,
@@ -256,7 +256,7 @@ fn event_payload(
     payload
 }
 
-fn request_id(req: &Request<Body>) -> Uuid {
+pub(crate) fn request_id(req: &Request<Body>) -> Uuid {
     header_value(req, REQUEST_ID_HEADER)
         .and_then(|s| Uuid::parse_str(s).ok())
         .unwrap_or_else(Uuid::now_v7)

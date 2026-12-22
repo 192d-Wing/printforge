@@ -37,5 +37,6 @@ pub use middleware::{
     AccountError, ActorSlot, AuditDetails, AuthRejection, HasJwtConfig, RequireAuth, RequireRole,
 };
 pub use ocsp::{OcspCache, OcspStatus};
+pub use oidc::{OidcCallback, OidcClient, OidcError, PendingLogin, VerifiedClaims};
 pub use pin::{PinState, PinTracker};
 pub use trust_store::TrustStore;

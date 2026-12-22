@@ -7,7 +7,7 @@
 //! Events are formatted as `CEF` strings for `Splunk`, `Elastic`, or `ACAS`.
 //! Transport MUST use TLS (enforced at the config layer).
 
-use pf_common::audit::AuditEvent;
+use pf_common::audit::{AuditEvent, EventKind};
 
 use crate::event_catalog::nist_controls_for;
 
@@ -49,9 +49,23 @@ impl CefFormatter {
         // CEF extension key=value pairs
         // Actor EDIPI is included for SIEM correlation (the SIEM is a
         // controlled, authorized system — not a user-facing log).
+        // `suser` is left out when the user is unknown: a placeholder would look
+        // like one account that keeps failing.
+        let user = event
+            .actor
+            .as_ref()
+            .map(|actor| format!("suser={} ", actor.as_str()))
+            .unwrap_or_default();
+        // Why a sign-in failed: one of our own constants.
+        let reason = event
+            .payload
+            .get("reason")
+            .and_then(|r| r.as_str())
+            .filter(|_| event.action == EventKind::AuthFailure)
+            .map(|r| format!(" reason={}", cef_escape(r)))
+            .unwrap_or_default();
         let extension = format!(
-            "suser={} dst={} outcome={:?} src={} nist={} eventId={}",
-            event.actor.as_str(),
+            "{user}dst={} outcome={:?} src={} nist={} eventId={}{reason}",
             cef_escape(&event.target),
             event.outcome,
             event.source_ip,
@@ -88,7 +102,7 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
     use chrono::Utc;
-    use pf_common::audit::{EventKind, Outcome};
+    use pf_common::audit::Outcome;
     use pf_common::identity::Edipi;
     use uuid::Uuid;
 
@@ -98,7 +112,7 @@ mod tests {
         AuditEvent {
             id: Uuid::new_v4(),
             timestamp: Utc::now(),
-            actor: Edipi::new("1234567890").unwrap(),
+            actor: Some(Edipi::new("1234567890").unwrap()),
             action: EventKind::AuthSuccess,
             target: "login-portal".to_string(),
             outcome: Outcome::Success,
@@ -156,5 +170,21 @@ mod tests {
         event.action = EventKind::PinLockout;
         let cef = formatter.format(&event);
         assert!(cef.contains("|8|"), "PinLockout should have CEF severity 8");
+    }
+
+    #[test]
+    fn nist_au3_unknown_users_have_no_name() {
+        // NIST 800-53 Rev 5: AU-3 — Content of Audit Records
+        // Evidence: a failed sign-in is exported with its reason and without a
+        // made-up account.
+        let mut event = sample_event();
+        event.actor = None;
+        event.action = EventKind::AuthFailure;
+        event
+            .payload
+            .insert("reason".into(), "nonce_mismatch".into());
+        let cef = CefFormatter::new("PrintForge", "PF", "0.1").format(&event);
+        assert!(!cef.contains("suser="), "{cef}");
+        assert!(cef.ends_with(" reason=nonce_mismatch"), "{cef}");
     }
 }

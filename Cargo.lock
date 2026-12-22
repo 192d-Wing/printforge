@@ -2530,7 +2530,9 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "url",
  "uuid",
+ "wiremock",
  "x509-parser",
 ]
 
@@ -2556,6 +2558,7 @@ dependencies = [
 name = "pf-auth"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "axum",
  "base64 0.22.1",
  "chrono",
@@ -2566,15 +2569,18 @@ dependencies = [
  "rcgen",
  "reqwest",
  "ring",
+ "rustls",
  "secrecy",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "tokio-test",
  "tracing",
  "url",
  "uuid",
+ "webpki-roots",
  "wiremock",
  "x509-parser",
 ]

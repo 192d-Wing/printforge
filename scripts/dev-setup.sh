@@ -21,6 +21,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 COMPOSE_FILE="$PROJECT_ROOT/deploy/docker-compose.dev.yaml"
+KEY_DIR="$PROJECT_ROOT/.dev-keys"
 
 # Colors
 RED='\033[0;31m'
@@ -39,7 +40,7 @@ fail()  { echo -e "${RED}[FAIL]${NC}  $*"; }
 # ---------------------------------------------------------------------------
 check_deps() {
     local missing=0
-    for cmd in docker psql; do
+    for cmd in docker psql openssl; do
         if ! command -v "$cmd" &>/dev/null; then
             fail "Required command not found: $cmd"
             missing=1
@@ -118,6 +119,20 @@ run_migrations() {
 
     ok "All migrations applied"
     unset PGPASSWORD
+}
+
+# ---------------------------------------------------------------------------
+# Session token keys (NIST SC-12). A new pair for every checkout.
+# ---------------------------------------------------------------------------
+create_keys() {
+    if [[ -s "$KEY_DIR/jwt-private-key" && -s "$KEY_DIR/jwt-public-key" ]]; then
+        return
+    fi
+    info "Creating the key pair for session tokens..."
+    mkdir -p "$KEY_DIR"
+    (umask 077 && openssl genpkey -algorithm ed25519 -out "$KEY_DIR/jwt-private-key")
+    openssl pkey -in "$KEY_DIR/jwt-private-key" -pubout -out "$KEY_DIR/jwt-public-key"
+    ok "Keys created in $KEY_DIR"
 }
 
 # ---------------------------------------------------------------------------
@@ -209,6 +224,9 @@ check_status() {
     echo "  export PF_NATS_URL=nats://localhost:4222"
     echo "  export PF_AUTH_OIDC_ISSUER_URL=http://localhost:8180/realms/printforge"
     echo "  export PF_AUTH_OIDC_CLIENT_ID=printforge-api"
+    echo "  export PF_AUTH_OIDC_REDIRECT_URI=http://localhost:5173/login/callback"
+    echo "  export PF_GW_JWT_PRIVATE_KEY_FILE=$KEY_DIR/jwt-private-key"
+    echo "  export PF_GW_JWT_PUBLIC_KEY_PEM=\"\$(cat $KEY_DIR/jwt-public-key)\""
     echo "  export RUST_LOG=info"
     echo ""
 }
@@ -249,6 +267,7 @@ main() {
             start_containers
             run_migrations
             seed_data
+            create_keys
             check_status
             ;;
     esac

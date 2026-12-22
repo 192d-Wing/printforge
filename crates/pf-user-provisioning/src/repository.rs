@@ -36,8 +36,8 @@ pub trait UserRepository: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns `ProvisioningError::Repository` if the EDIPI already exists
-    /// or on database failure.
+    /// Returns `ProvisioningError::Conflict` if the EDIPI already exists.
+    /// Returns `ProvisioningError::Repository` on database failure.
     fn create(&self, user: &ProvisionedUser) -> Result<(), ProvisioningError>;
 
     /// Update an existing user record.
@@ -60,6 +60,22 @@ pub trait UserRepository: Send + Sync {
         edipi: &Edipi,
         expected: &[Role],
         new_roles: &[Role],
+    ) -> Result<bool, ProvisioningError>;
+
+    /// Store what a login changes: name, organization, site, roles, cost
+    /// centers and the time of the login. Status and preferences are left
+    /// alone. Returns `false`, having changed nothing, unless the user is
+    /// active and still has the roles `expected`.
+    ///
+    /// **NIST 800-53 Rev 5:** AC-2(3) — Disable Accounts
+    ///
+    /// # Errors
+    ///
+    /// Returns `ProvisioningError::Repository` on database failure.
+    fn record_login(
+        &self,
+        user: &ProvisionedUser,
+        expected: &[Role],
     ) -> Result<bool, ProvisioningError>;
 
     /// Update only the user's status field.
@@ -140,9 +156,7 @@ impl UserRepository for InMemoryUserRepository {
             .iter()
             .any(|u| u.edipi.as_str() == user.edipi.as_str())
         {
-            return Err(ProvisioningError::Repository {
-                detail: "EDIPI already exists".to_string(),
-            });
+            return Err(ProvisioningError::Conflict);
         }
         users.push(user.clone());
         Ok(())
@@ -184,6 +198,32 @@ impl UserRepository for InMemoryUserRepository {
             return Ok(false);
         };
         user.roles = new_roles.to_vec();
+        Ok(true)
+    }
+
+    fn record_login(
+        &self,
+        user: &ProvisionedUser,
+        expected: &[Role],
+    ) -> Result<bool, ProvisioningError> {
+        let mut users = self
+            .users
+            .lock()
+            .map_err(|e| ProvisioningError::Repository {
+                detail: format!("lock poisoned: {e}"),
+            })?;
+        let Some(stored) = users.iter_mut().find(|u| {
+            u.edipi.as_str() == user.edipi.as_str()
+                && u.status == UserStatus::Active
+                && u.roles == expected
+        }) else {
+            return Ok(false);
+        };
+        *stored = ProvisionedUser {
+            preferences: stored.preferences.clone(),
+            status: stored.status,
+            ..user.clone()
+        };
         Ok(true)
     }
 

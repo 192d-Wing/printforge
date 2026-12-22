@@ -1,28 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 PrintForge Contributors
 
-//! `IdP` callback handling for `OIDC` and `SAML` flows.
+//! `IdP` callback handling for the `SAML` flow. The API gateway handles `OIDC`.
 //!
 //! **NIST 800-53 Rev 5:** IA-8 — Identification and Authentication
 //!
 //! Processes the `IdP` redirect back to the enrollment portal after
-//! user authentication. Validates CSRF state (`OIDC`) or `InResponseTo`
-//! (`SAML`), exchanges codes for tokens, and extracts normalized claims.
+//! user authentication. Not implemented: every callback is refused.
 
-use pf_auth::oidc::OidcFlowState;
 use pf_user_provisioning::NormalizedClaims;
 use serde::Deserialize;
 
 use crate::error::EnrollmentError;
-
-/// Parameters received at the `OIDC` callback endpoint.
-#[derive(Debug, Clone, Deserialize)]
-pub struct OidcCallbackParams {
-    /// Authorization code from the `IdP`.
-    pub code: String,
-    /// State parameter (must match the value sent in the redirect).
-    pub state: String,
-}
 
 /// Parameters received at the `SAML` Assertion Consumer Service endpoint.
 #[derive(Debug, Clone, Deserialize)]
@@ -40,40 +29,6 @@ pub struct SamlCallbackParams {
 pub struct CallbackResult {
     /// Normalized claims extracted from the `IdP` token or assertion.
     pub claims: NormalizedClaims,
-}
-
-/// Validate and process an `OIDC` callback.
-///
-/// Verifies the state parameter matches the stored flow state (CSRF
-/// protection), then exchanges the authorization code for tokens.
-///
-/// **NIST 800-53 Rev 5:** IA-8 — Identification and Authentication
-///
-/// # Errors
-///
-/// Returns `EnrollmentError::StateMismatch` if the state parameter does not match.
-/// Returns `EnrollmentError::AuthenticationFailed` if the code exchange fails.
-pub fn process_oidc_callback(
-    params: &OidcCallbackParams,
-    flow_state: &OidcFlowState,
-) -> Result<CallbackResult, EnrollmentError> {
-    // Validate CSRF state parameter.
-    if params.state != flow_state.state {
-        tracing::warn!("OIDC callback state mismatch — potential CSRF");
-        return Err(EnrollmentError::StateMismatch);
-    }
-
-    // In a full implementation, this would:
-    // 1. Exchange the authorization code for tokens via pf_auth::oidc::exchange_code
-    // 2. Validate the ID token signature and claims
-    // 3. Extract normalized claims via pf_user_provisioning::claims::normalize_oidc_claims
-    //
-    // For now, this returns an error indicating the token exchange is not yet wired up.
-    tracing::info!("OIDC callback received, state validated");
-
-    Err(EnrollmentError::AuthenticationFailed(
-        "OIDC token exchange not yet implemented".to_string(),
-    ))
 }
 
 /// Validate and process a `SAML` callback at the Assertion Consumer Service.
@@ -119,46 +74,6 @@ pub fn process_saml_callback(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn test_flow_state() -> OidcFlowState {
-        OidcFlowState {
-            state: "test-state-123".to_string(),
-            nonce: "test-nonce-456".to_string(),
-            pkce_verifier: Some("test-verifier".to_string()),
-            return_url: None,
-        }
-    }
-
-    #[test]
-    fn nist_ia8_oidc_state_mismatch_rejected() {
-        // NIST 800-53 Rev 5: IA-8 — Identification and Authentication
-        // Evidence: OIDC callback with mismatched state is rejected (CSRF protection).
-        let flow_state = test_flow_state();
-        let params = OidcCallbackParams {
-            code: "auth-code-abc".to_string(),
-            state: "wrong-state".to_string(),
-        };
-
-        let result = process_oidc_callback(&params, &flow_state);
-        assert!(matches!(result, Err(EnrollmentError::StateMismatch)));
-    }
-
-    #[test]
-    fn oidc_matching_state_proceeds() {
-        // With matching state, the flow proceeds (returns stub error for now).
-        let flow_state = test_flow_state();
-        let params = OidcCallbackParams {
-            code: "auth-code-abc".to_string(),
-            state: "test-state-123".to_string(),
-        };
-
-        let result = process_oidc_callback(&params, &flow_state);
-        // Currently returns AuthenticationFailed because exchange is not implemented.
-        assert!(matches!(
-            result,
-            Err(EnrollmentError::AuthenticationFailed(_))
-        ));
-    }
 
     #[test]
     fn saml_empty_response_rejected() {

@@ -25,10 +25,10 @@ and commit convention for traceability.
 
 | ID | Control | Crate | Module | Test Prefix | Commit Scope |
 |----|---------|-------|--------|-------------|-------------|
-| AC-2 | Account Management | pf-user-provisioning | provisioning.rs, scim.rs | nist_ac2_ | sec(user-provisioning) |
+| AC-2 | Account Management | pf-user-provisioning, pf-api-gateway | provisioning.rs, scim.rs, jit.rs, login.rs | nist_ac2_ | sec(user-provisioning) |
 | AC-3 | Access Enforcement | pf-api-gateway | rbac.rs, middleware.rs | nist_ac3_ | sec(api-gateway) |
 | AC-7 | Unsuccessful Logon Attempts | pf-auth | pin.rs, lockout.rs | nist_ac7_ | sec(auth) |
-| AC-8 | System Use Notification | pf-enroll-portal | banner.rs | nist_ac8_ | sec(enroll-portal) |
+| AC-8 | System Use Notification | pf-api-gateway, pf-enroll-portal | login.rs, banner.rs | nist_ac8_ | sec(enroll-portal) |
 | AC-17 | Remote Access | pf-api-gateway | tls.rs, mtls.rs | nist_ac17_ | sec(api-gateway) |
 
 ## Audit and Accountability (AU)
@@ -45,11 +45,11 @@ and commit convention for traceability.
 
 | ID | Control | Crate | Module | Test Prefix | Commit Scope |
 |----|---------|-------|--------|-------------|-------------|
-| IA-2 | Identification and Authentication | pf-auth | oidc.rs, saml.rs, certificate.rs | nist_ia2_ | sec(auth) |
+| IA-2 | Identification and Authentication | pf-auth, pf-api-gateway | oidc.rs, saml.rs, certificate.rs, login.rs | nist_ia2_ | sec(auth) |
 | IA-2(12) | Accept PIV Credentials | pf-auth | certificate.rs | nist_ia2_12_ | sec(auth) |
 | IA-5 | Authenticator Management | pf-auth | certificate.rs, ocsp.rs, crl.rs | nist_ia5_ | sec(auth) |
 | IA-5(2) | PKI-Based Authentication | pf-auth | trust_store.rs | nist_ia5_2_ | sec(auth) |
-| IA-8 | Non-Organizational Users | pf-auth | oidc.rs, saml.rs | nist_ia8_ | sec(auth) |
+| IA-8 | Non-Organizational Users | pf-auth, pf-api-gateway | oidc.rs, saml.rs, login.rs | nist_ia8_ | sec(auth) |
 
 ## System and Communications Protection (SC)
 

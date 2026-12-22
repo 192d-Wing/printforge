@@ -99,7 +99,7 @@ impl AuditQuery {
     /// Check whether a single event matches all filters.
     fn matches(&self, event: &AuditEvent) -> bool {
         if let Some(ref actor) = self.actor
-            && event.actor.as_str() != actor.as_str()
+            && event.actor.as_ref().map(Edipi::as_str) != Some(actor.as_str())
         {
             return false;
         }
@@ -175,7 +175,7 @@ mod tests {
         AuditEvent {
             id: Uuid::new_v4(),
             timestamp: Utc::now(),
-            actor: Edipi::new("1234567890").unwrap(),
+            actor: Some(Edipi::new("1234567890").unwrap()),
             action,
             target: target.to_string(),
             outcome,

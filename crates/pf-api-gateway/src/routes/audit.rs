@@ -48,8 +48,8 @@ pub struct AuditEventSummary {
     pub id: Uuid,
     /// When the event occurred.
     pub timestamp: DateTime<Utc>,
-    /// The actor's EDIPI.
-    pub actor: String,
+    /// The actor's EDIPI. `null` for a failed sign-in of an unknown user.
+    pub actor: Option<String>,
     /// The action performed.
     pub action: String,
     /// The target resource.
@@ -146,7 +146,7 @@ async fn list_audit_events(
         .map(|e| AuditEventSummary {
             id: e.id,
             timestamp: e.timestamp,
-            actor: e.actor.as_str().to_string(),
+            actor: e.actor.as_ref().map(|a| a.as_str().to_string()),
             action: format!("{:?}", e.action),
             target: e.target,
             success: e.outcome == pf_common::audit::Outcome::Success,

@@ -32,7 +32,7 @@ pub mod user;
 pub use claims::NormalizedClaims;
 pub use config::ProvisioningConfig;
 pub use error::ProvisioningError;
-pub use jit::{JitOutcome, provision_or_sync};
+pub use jit::{JitOutcome, LoginPlan, apply_login, plan_login, provision_or_sync};
 pub use repository::{InMemoryUserRepository, UserRepository};
 pub use service::{UserFilter, UserService};
 pub use service_impl::DefaultUserService;

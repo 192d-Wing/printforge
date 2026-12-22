@@ -16,6 +16,7 @@ pub mod background;
 pub mod config;
 pub mod connections;
 pub mod error;
+pub mod login;
 pub mod middleware;
 pub mod reports_generator;
 pub mod router;

@@ -57,17 +57,19 @@ pub enum ClaimsSource {
     Saml,
 }
 
-/// Extract [`NormalizedClaims`] from a decoded OIDC ID token payload.
+/// Extract [`NormalizedClaims`] from the claims of a verified OIDC ID token.
 ///
-/// Expects a JSON object with standard OIDC claims plus `PrintForge`-specific
-/// custom claims. Maps the `sub` claim to the EDIPI field.
+/// `edipi_claim` names the claim that holds the EDIPI. No other claim is tried,
+/// because users can edit some of them.
 ///
 /// # Errors
 ///
-/// Returns `ProvisioningError::MissingClaims` if the `sub` claim (EDIPI) is absent.
-/// Returns `ProvisioningError::ClaimsNormalization` if the JSON structure is unexpected.
+/// Returns `ProvisioningError::MissingClaims` if the EDIPI claim is absent.
+/// Returns `ProvisioningError::ClaimsNormalization` if the JSON structure is
+/// unexpected or the provider left out the groups.
 pub fn normalize_oidc_claims(
     token_claims: &serde_json::Value,
+    edipi_claim: &str,
 ) -> Result<NormalizedClaims, ProvisioningError> {
     let obj = token_claims
         .as_object()
@@ -76,10 +78,10 @@ pub fn normalize_oidc_claims(
         })?;
 
     let edipi_raw = obj
-        .get("sub")
+        .get(edipi_claim)
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| ProvisioningError::MissingClaims {
-            field: "sub".to_string(),
+            field: edipi_claim.to_string(),
         })?
         .to_string();
 
@@ -105,7 +107,7 @@ pub fn normalize_oidc_claims(
         .and_then(serde_json::Value::as_str)
         .map(String::from);
 
-    let groups = extract_string_array(obj, "groups");
+    let groups = oidc_groups(obj)?;
 
     let cost_center_code = obj
         .get("cost_center")
@@ -194,20 +196,38 @@ fn first_value<S: ::std::hash::BuildHasher>(
     attributes.get(key).and_then(|vals| vals.first()).cloned()
 }
 
-/// Extract a JSON array of strings from a JSON object field.
-fn extract_string_array(
+/// The `groups` claim. A user in no group may have none.
+///
+/// `Entra ID` leaves the groups out when there are too many and says so in
+/// another claim. That is an error, because the user would lose roles.
+fn oidc_groups(
     obj: &serde_json::Map<String, serde_json::Value>,
-    key: &str,
-) -> Vec<String> {
-    obj.get(key)
-        .and_then(serde_json::Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(serde_json::Value::as_str)
-                .map(String::from)
-                .collect()
-        })
-        .unwrap_or_default()
+) -> Result<Vec<String>, ProvisioningError> {
+    let error = |detail: &str| ProvisioningError::ClaimsNormalization {
+        detail: detail.to_string(),
+    };
+    match obj.get("groups") {
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .map(|item| item.as_str().map(String::from))
+            .collect::<Option<_>>()
+            .ok_or_else(|| error("a group is not a string")),
+        Some(serde_json::Value::String(group)) => Ok(vec![group.clone()]),
+        Some(_) => Err(error("the groups claim is not a list")),
+        None => {
+            let left_out = obj.get("hasgroups").is_some_and(|v| *v != false)
+                || obj
+                    .get("_claim_names")
+                    .is_some_and(|names| names.get("groups").is_some());
+            if left_out {
+                return Err(error("the provider left out the groups: too many"));
+            }
+            // Normal for a user in no group, but also what a provider does that
+            // is not set up to send groups.
+            tracing::warn!("the ID token has no groups claim");
+            Ok(Vec::new())
+        }
+    }
 }
 
 #[cfg(test)]
@@ -217,7 +237,8 @@ mod tests {
     #[test]
     fn normalize_oidc_extracts_all_fields() {
         let claims = serde_json::json!({
-            "sub": "1234567890",
+            "sub": "opaque-subject",
+            "edipi": "1234567890",
             "name": "DOE, JOHN Q.",
             "org": "42 CS, Maxwell AFB",
             "email": "john.doe@test.mil",
@@ -226,7 +247,7 @@ mod tests {
             "cost_center_name": "42nd Communications Squadron"
         });
 
-        let normalized = normalize_oidc_claims(&claims).unwrap();
+        let normalized = normalize_oidc_claims(&claims, "edipi").unwrap();
         assert_eq!(normalized.edipi_raw, "1234567890");
         assert_eq!(normalized.display_name.as_deref(), Some("DOE, JOHN Q."));
         assert_eq!(
@@ -245,10 +266,11 @@ mod tests {
         // Evidence: the OIDC `site` claim is normalized into NormalizedClaims
         // so JIT provisioning can attribute the user to an installation.
         let claims = serde_json::json!({
-            "sub": "1234567890",
+            "sub": "opaque-subject",
+            "edipi": "1234567890",
             "site": "maxwell"
         });
-        let normalized = normalize_oidc_claims(&claims).unwrap();
+        let normalized = normalize_oidc_claims(&claims, "edipi").unwrap();
         assert_eq!(normalized.site_id.as_deref(), Some("maxwell"));
     }
 
@@ -256,10 +278,11 @@ mod tests {
     fn oidc_accepts_site_id_claim_as_fallback() {
         // Some IdPs project the claim as `site_id` instead of `site`.
         let claims = serde_json::json!({
-            "sub": "1234567890",
+            "sub": "opaque-subject",
+            "edipi": "1234567890",
             "site_id": "ramstein"
         });
-        let normalized = normalize_oidc_claims(&claims).unwrap();
+        let normalized = normalize_oidc_claims(&claims, "edipi").unwrap();
         assert_eq!(normalized.site_id.as_deref(), Some("ramstein"));
     }
 
@@ -276,22 +299,39 @@ mod tests {
     }
 
     #[test]
-    fn normalize_oidc_missing_sub_returns_error() {
+    fn normalize_oidc_missing_edipi_returns_error() {
         let claims = serde_json::json!({
             "name": "DOE, JOHN Q."
         });
 
-        let result = normalize_oidc_claims(&claims);
+        let result = normalize_oidc_claims(&claims, "edipi");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn nist_ac2_groups_left_out_by_the_provider_are_an_error() {
+        // NIST 800-53 Rev 5: AC-2 — Account Management
+        // Evidence: missing group data is not mistaken for "no groups".
+        for extra in [
+            serde_json::json!({"hasgroups": true}),
+            serde_json::json!({"_claim_names": {"groups": "src1"}}),
+            serde_json::json!({"groups": {"a": 1}}),
+            serde_json::json!({"groups": ["a", 1]}),
+        ] {
+            let mut claims = extra;
+            claims["edipi"] = "1234567890".into();
+            assert!(normalize_oidc_claims(&claims, "edipi").is_err(), "{claims}");
+        }
     }
 
     #[test]
     fn normalize_oidc_minimal_claims() {
         let claims = serde_json::json!({
-            "sub": "1234567890"
+            "sub": "opaque-subject",
+            "edipi": "1234567890"
         });
 
-        let normalized = normalize_oidc_claims(&claims).unwrap();
+        let normalized = normalize_oidc_claims(&claims, "edipi").unwrap();
         assert_eq!(normalized.edipi_raw, "1234567890");
         assert!(normalized.display_name.is_none());
         assert!(normalized.groups.is_empty());
@@ -351,9 +391,13 @@ mod tests {
     #[test]
     fn nist_ia2_oidc_claims_require_edipi() {
         // NIST 800-53 Rev 5: IA-2 — Identification and Authentication
-        // Evidence: OIDC claims normalization requires a subject (EDIPI).
-        let claims = serde_json::json!({"name": "no edipi"});
-        assert!(normalize_oidc_claims(&claims).is_err());
+        // Evidence: OIDC claims normalization requires the configured claim and
+        // does not fall back to one the user may be able to edit.
+        let claims = serde_json::json!({
+            "sub": "1234567890",
+            "preferred_username": "DOE.JOHN.Q.1234567890"
+        });
+        assert!(normalize_oidc_claims(&claims, "edipi").is_err());
     }
 
     #[test]

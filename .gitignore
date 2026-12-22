@@ -15,6 +15,7 @@ CLAUDE.md
 
 # Environment
 .env
+/.dev-keys/
 .env.local
 .env.*.local
 

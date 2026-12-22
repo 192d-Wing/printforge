@@ -31,6 +31,7 @@ use tracing::{info, warn};
 use crate::background;
 use crate::config::GatewayConfig;
 use crate::connections;
+use crate::login::{LoginService, PgLoginFlowStore};
 use crate::middleware::audit::AuditSink;
 use crate::router::build_router;
 use crate::tls::{CertificateStore, TlsListener, server_config};
@@ -93,6 +94,12 @@ pub struct AppState {
     /// advertising a half-working portal.
     pub enroll: Option<pf_enroll_portal::EnrollState>,
 
+    /// Sign-in through an identity provider. `None` when none is configured;
+    /// the sign-in routes then return 404.
+    ///
+    /// **NIST 800-53 Rev 5:** IA-2, IA-8 — Identification and Authentication
+    pub login: Option<Arc<LoginService>>,
+
     /// Connection pool checked by `/readyz`. The gateway is not ready without
     /// one.
     pub db: Option<PgPool>,
@@ -107,16 +114,29 @@ impl AppState {
     /// Connect every backend service to `pool`. Audit events are written through
     /// `audit_pool`, so that slow queries cannot starve them of connections.
     ///
-    /// The enrollment portal stays unmounted: its login callbacks are not
-    /// implemented.
-    #[must_use]
+    /// The enrollment portal's driver catalog stays unmounted: nothing fills it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if sign-in is configured but cannot work.
     pub fn with_database(
         config: Arc<GatewayConfig>,
         jwt_decoding_key: Option<Arc<DecodingKey>>,
         pool: PgPool,
         audit_pool: PgPool,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let audit_sink: Arc<dyn AuditSink> = Arc::new(AuditCollector::new(
+            PgAuditRepository::new(audit_pool),
+            false,
+        ));
+        let login = LoginService::from_config(
+            &config,
+            Arc::new(PgLoginFlowStore::new(pool.clone())),
+            Arc::new(PgUserRepository::new(pool.clone())),
+            Arc::clone(&audit_sink),
+        )?;
+        info!(enabled = login.is_some(), "OIDC sign-in");
+        Ok(Self {
             config,
             jwt_decoding_key,
             user_service: Some(Arc::new(DefaultUserService::new(Box::new(
@@ -142,12 +162,10 @@ impl AppState {
                 pool.clone(),
             )))),
             enroll: None,
-            audit_sink: Some(Arc::new(AuditCollector::new(
-                PgAuditRepository::new(audit_pool),
-                false,
-            ))),
+            login: login.map(Arc::new),
+            audit_sink: Some(audit_sink),
             db: Some(pool),
-        }
+        })
     }
 }
 
@@ -156,11 +174,10 @@ impl AppState {
 ///
 /// **NIST 800-53 Rev 5:** AU-9 — Protection of Audit Information
 async fn check_schema(pool: &PgPool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    // Migration 014 is the newest one the gateway's queries depend on.
+    // Created by migration 016, the newest one the gateway depends on.
     let migrated: bool = sqlx::query_scalar(
-        "SELECT to_regclass('audit_events') IS NOT NULL AND EXISTS (\
-             SELECT 1 FROM information_schema.columns \
-             WHERE table_name = 'jobs' AND column_name = 'target_printer_id')",
+        "SELECT to_regclass('audit_events') IS NOT NULL \
+             AND to_regclass('login_flows') IS NOT NULL",
     )
     .fetch_one(pool)
     .await?;
@@ -196,6 +213,7 @@ impl std::fmt::Debug for AppState {
             .field("alert_service", &self.alert_service.is_some())
             .field("report_service", &self.report_service.is_some())
             .field("enroll", &self.enroll.is_some())
+            .field("login", &self.login.is_some())
             .field("db", &self.db.is_some())
             .field("audit_sink", &self.audit_sink.is_some())
             .finish()
@@ -263,7 +281,7 @@ pub async fn run(config: GatewayConfig) -> Result<(), Box<dyn std::error::Error 
     })
     .await?;
 
-    let state = AppState::with_database(Arc::new(config), jwt_decoding_key, pool, audit_pool);
+    let state = AppState::with_database(Arc::new(config), jwt_decoding_key, pool, audit_pool)?;
 
     // Spawn background tasks before the server so they're ready to accept
     // shutdown notifications alongside the Axum listener. Tasks that need a
@@ -441,6 +459,7 @@ mod tests {
             alert_service: None,
             report_service: None,
             enroll: None,
+            login: None,
             db: None,
             audit_sink: None,
         };

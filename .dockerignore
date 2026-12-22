@@ -4,6 +4,9 @@
 # Build artifacts
 target/
 
+# Development keys
+.dev-keys/
+
 # Version control
 .git/
 .gitignore
