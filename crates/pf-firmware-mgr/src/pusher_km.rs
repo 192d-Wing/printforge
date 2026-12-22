@@ -62,9 +62,7 @@ impl KmErrorCode {
     /// Convert to a [`FirmwareError`] with an appropriate internal message.
     pub fn into_firmware_error(self) -> FirmwareError {
         let msg: Box<dyn std::error::Error + Send + Sync> = match self {
-            Self::DeviceBusy => {
-                "Konica Minolta device busy, cannot accept firmware update".into()
-            }
+            Self::DeviceBusy => "Konica Minolta device busy, cannot accept firmware update".into(),
             Self::AuthenticationFailed => "PageScope authentication failed".into(),
             Self::InvalidFirmwareFormat => {
                 "firmware file format not recognized by Konica Minolta device".into()
@@ -166,10 +164,7 @@ impl KmFirmwarePusher {
     /// # Errors
     ///
     /// Returns [`FirmwareError::DeploymentFailed`] if the device cannot be reached.
-    pub fn get_current_version(
-        &self,
-        printer_id: &PrinterId,
-    ) -> Result<String, FirmwareError> {
+    pub fn get_current_version(&self, printer_id: &PrinterId) -> Result<String, FirmwareError> {
         let url = self.management_url(printer_id, KM_FIRMWARE_VERSION_PATH)?;
         tracing::info!(
             vendor = "KonicaMinolta",
@@ -230,10 +225,7 @@ impl FirmwarePusher for KmFirmwarePusher {
         })
     }
 
-    async fn check_reachability(
-        &self,
-        printer_id: &PrinterId,
-    ) -> Result<bool, FirmwareError> {
+    async fn check_reachability(&self, printer_id: &PrinterId) -> Result<bool, FirmwareError> {
         let url = self.management_url(printer_id, KM_STATUS_PATH)?;
 
         tracing::info!(
@@ -353,10 +345,7 @@ mod tests {
             KmErrorCode::from_status(415),
             KmErrorCode::InvalidFirmwareFormat
         );
-        assert_eq!(
-            KmErrorCode::from_status(409),
-            KmErrorCode::DowngradeBlocked
-        );
+        assert_eq!(KmErrorCode::from_status(409), KmErrorCode::DowngradeBlocked);
         assert_eq!(KmErrorCode::from_status(999), KmErrorCode::Unknown(999));
     }
 

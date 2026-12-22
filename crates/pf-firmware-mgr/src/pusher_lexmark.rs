@@ -160,10 +160,7 @@ impl LexmarkFirmwarePusher {
     /// # Errors
     ///
     /// Returns [`FirmwareError::DeploymentFailed`] if the device cannot be reached.
-    pub fn get_current_version(
-        &self,
-        printer_id: &PrinterId,
-    ) -> Result<String, FirmwareError> {
+    pub fn get_current_version(&self, printer_id: &PrinterId) -> Result<String, FirmwareError> {
         let url = self.management_url(printer_id, LEXMARK_FIRMWARE_VERSION_PATH)?;
         tracing::info!(
             vendor = "Lexmark",
@@ -222,10 +219,7 @@ impl FirmwarePusher for LexmarkFirmwarePusher {
         })
     }
 
-    async fn check_reachability(
-        &self,
-        printer_id: &PrinterId,
-    ) -> Result<bool, FirmwareError> {
+    async fn check_reachability(&self, printer_id: &PrinterId) -> Result<bool, FirmwareError> {
         let url = self.management_url(printer_id, LEXMARK_STATUS_PATH)?;
 
         tracing::info!(

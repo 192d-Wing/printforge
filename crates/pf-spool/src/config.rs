@@ -93,9 +93,9 @@ pub struct RetentionConfig {
 impl Default for RetentionConfig {
     fn default() -> Self {
         Self {
-            default_retention: Duration::from_secs(7 * 24 * 60 * 60), // 7 days
-            purge_interval: Duration::from_secs(5 * 60),              // 5 minutes
-            max_retention: Duration::from_secs(30 * 24 * 60 * 60),    // 30 days
+            default_retention: Duration::from_hours(168), // 7 days
+            purge_interval: Duration::from_mins(5),       // 5 minutes
+            max_retention: Duration::from_hours(720),     // 30 days
         }
     }
 }
@@ -130,15 +130,12 @@ mod tests {
     #[test]
     fn default_retention_is_seven_days() {
         let config = RetentionConfig::default();
-        assert_eq!(
-            config.default_retention,
-            Duration::from_secs(7 * 24 * 60 * 60)
-        );
+        assert_eq!(config.default_retention, Duration::from_hours(168));
     }
 
     #[test]
     fn default_purge_interval_is_five_minutes() {
         let config = RetentionConfig::default();
-        assert_eq!(config.purge_interval, Duration::from_secs(5 * 60));
+        assert_eq!(config.purge_interval, Duration::from_mins(5));
     }
 }

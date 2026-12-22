@@ -16,6 +16,8 @@
 use async_nats::Client;
 use bytes::Bytes;
 use pf_common::config::NatsConfig;
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
 use crate::error::CacheNodeError;
 
@@ -233,7 +235,7 @@ async fn build_tls_config(
                 message: format!("failed to read CA bundle: {e}"),
             }
         })?;
-        let certs = rustls_pemfile::certs(&mut std::io::Cursor::new(&ca_pem))
+        let certs = CertificateDer::pem_slice_iter(&ca_pem)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| {
                 tracing::error!(error = %e, "failed to parse CA certificates");
@@ -251,7 +253,18 @@ async fn build_tls_config(
         }
     }
 
-    let builder = rustls::ClientConfig::builder().with_root_certificates(root_store);
+    // More than one rustls provider is linked into the workspace, so the
+    // implicit default would panic. Select the provider explicitly.
+    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let builder = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| {
+            tracing::error!(error = %e, "failed to select TLS protocol versions");
+            CacheNodeError::Nats {
+                message: format!("failed to select TLS versions: {e}"),
+            }
+        })?
+        .with_root_certificates(root_store);
 
     if tls_config.require_client_cert {
         let cert_pem = tokio::fs::read(&tls_config.cert_path).await.map_err(|e| {
@@ -267,7 +280,7 @@ async fn build_tls_config(
             }
         })?;
 
-        let certs = rustls_pemfile::certs(&mut std::io::Cursor::new(&cert_pem))
+        let certs = CertificateDer::pem_slice_iter(&cert_pem)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| {
                 tracing::error!(error = %e, "failed to parse client certificates");
@@ -275,19 +288,12 @@ async fn build_tls_config(
                     message: format!("failed to parse client certs: {e}"),
                 }
             })?;
-        let key = rustls_pemfile::private_key(&mut std::io::Cursor::new(&key_pem))
-            .map_err(|e| {
-                tracing::error!(error = %e, "failed to parse client private key");
-                CacheNodeError::Nats {
-                    message: format!("failed to parse client key: {e}"),
-                }
-            })?
-            .ok_or_else(|| {
-                tracing::error!("no private key found in PEM file");
-                CacheNodeError::Nats {
-                    message: "no private key found in PEM file".to_owned(),
-                }
-            })?;
+        let key = PrivateKeyDer::from_pem_slice(&key_pem).map_err(|e| {
+            tracing::error!(error = %e, "failed to parse client private key");
+            CacheNodeError::Nats {
+                message: format!("failed to parse client key: {e}"),
+            }
+        })?;
 
         builder.with_client_auth_cert(certs, key).map_err(|e| {
             tracing::error!(error = %e, "failed to configure mTLS client auth");
@@ -380,5 +386,24 @@ mod tests {
         // deployments MUST supply a TlsConfig with mTLS enabled.
         let config = NatsConfig::default();
         assert!(config.tls.is_none());
+    }
+
+    fn tls_config(require_client_cert: bool) -> pf_common::config::TlsConfig {
+        pf_common::config::TlsConfig {
+            cert_path: "/nonexistent/cert.pem".into(),
+            key_path: "/nonexistent/key.pem".into(),
+            ca_bundle_path: None,
+            require_client_cert,
+        }
+    }
+
+    #[tokio::test]
+    async fn tls_config_builds_with_several_providers_linked() {
+        assert!(build_tls_config(&tls_config(false)).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn tls_config_missing_client_cert_is_an_error() {
+        assert!(build_tls_config(&tls_config(true)).await.is_err());
     }
 }

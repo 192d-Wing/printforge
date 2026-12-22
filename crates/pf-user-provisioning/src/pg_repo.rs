@@ -348,8 +348,10 @@ impl UserRepository for PgUserRepository {
 
         let (rows, total) = tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(async {
-                let mut page_query = sqlx::query_as::<_, UserRow>(&select_sql);
-                let mut count_query = sqlx::query_scalar::<_, i64>(&count_sql);
+                // Audited: interpolates only constants, `$n` placeholders and integers.
+                let mut page_query = sqlx::query_as::<_, UserRow>(sqlx::AssertSqlSafe(select_sql));
+                // Audited: interpolates only constants, `$n` placeholders and integers.
+                let mut count_query = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql));
                 if let Some(ref s) = status_str {
                     page_query = page_query.bind(s);
                     count_query = count_query.bind(s);

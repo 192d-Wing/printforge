@@ -216,7 +216,10 @@ async fn get_user_quota(
 
 /// Map a [`pf_user_provisioning::ProvisioningError`] onto the admin-ui error type.
 fn map_user_error(err: pf_user_provisioning::ProvisioningError) -> AdminUiError {
-    if matches!(err, pf_user_provisioning::ProvisioningError::UserNotFound { .. }) {
+    if matches!(
+        err,
+        pf_user_provisioning::ProvisioningError::UserNotFound { .. }
+    ) {
         AdminUiError::NotFound {
             entity: "user".to_string(),
         }
@@ -232,7 +235,10 @@ fn map_user_error(err: pf_user_provisioning::ProvisioningError) -> AdminUiError 
 /// `CostCenterNotFound` is the repository's "no row found" signal for quota
 /// counter lookups; surface it as a 404 rather than a 500.
 fn map_accounting_error(err: pf_accounting::AccountingError) -> AdminUiError {
-    if matches!(err, pf_accounting::AccountingError::CostCenterNotFound { .. }) {
+    if matches!(
+        err,
+        pf_accounting::AccountingError::CostCenterNotFound { .. }
+    ) {
         AdminUiError::NotFound {
             entity: "quota".to_string(),
         }
@@ -311,11 +317,11 @@ mod tests {
     #[test]
     fn to_user_summary_wraps_site_id() {
         let mapped = to_user_summary(
-            sample_provisioned("1111111111", "langley", true),
+            sample_provisioned("1234567890", "langley", true),
             &HashMap::new(),
         );
         assert_eq!(mapped.site_id, SiteId("langley".to_string()));
-        assert_eq!(mapped.user_id, "1111111111");
+        assert_eq!(mapped.user_id, "1234567890");
         assert!(mapped.active);
         assert!(mapped.quota.is_none());
     }
@@ -323,7 +329,7 @@ mod tests {
     #[test]
     fn to_user_summary_suspended_user_reports_inactive() {
         let mapped = to_user_summary(
-            sample_provisioned("1111111111", "langley", false),
+            sample_provisioned("1234567890", "langley", false),
             &HashMap::new(),
         );
         assert!(!mapped.active);
@@ -332,7 +338,7 @@ mod tests {
     #[test]
     fn to_user_summary_attaches_quota_when_present() {
         use chrono::Utc;
-        let edipi = Edipi::new("1111111111").unwrap();
+        let edipi = Edipi::new("1234567890").unwrap();
         let mut quotas = HashMap::new();
         quotas.insert(
             edipi.clone(),
@@ -352,7 +358,7 @@ mod tests {
             },
         );
 
-        let mapped = to_user_summary(sample_provisioned("1111111111", "langley", true), &quotas);
+        let mapped = to_user_summary(sample_provisioned("1234567890", "langley", true), &quotas);
         let quota = mapped.quota.expect("expected quota to be attached");
         assert_eq!(quota.limit, 500);
         assert_eq!(quota.used, 120);
@@ -364,7 +370,7 @@ mod tests {
     fn to_user_summary_missing_quota_renders_none() {
         // A user with no counter row is not an error — just render blank.
         let mapped = to_user_summary(
-            sample_provisioned("9999999999", "langley", true),
+            sample_provisioned("0000000000", "langley", true),
             &HashMap::new(),
         );
         assert!(mapped.quota.is_none());

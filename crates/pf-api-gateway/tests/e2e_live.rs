@@ -42,9 +42,7 @@ use pf_user_provisioning::{DefaultUserService, UserService};
 
 /// Returns `true` if `PF_E2E_ENABLED` is set to `"1"`.
 fn e2e_enabled() -> bool {
-    std::env::var("PF_E2E_ENABLED")
-        .map(|v| v == "1")
-        .unwrap_or(false)
+    std::env::var("PF_E2E_ENABLED").is_ok_and(|v| v == "1")
 }
 
 // ---------------------------------------------------------------------------
@@ -149,8 +147,7 @@ async fn live_app_state(dec: DecodingKey) -> AppState {
     let pool = dev_pool().await;
 
     let repo = PgUserRepository::new(pool);
-    let user_svc: Arc<dyn UserService> =
-        Arc::new(DefaultUserService::new(Box::new(repo)));
+    let user_svc: Arc<dyn UserService> = Arc::new(DefaultUserService::new(Box::new(repo)));
 
     let config = GatewayConfig {
         jwt: JwtValidationConfig {
@@ -251,8 +248,8 @@ async fn e2e_list_users_from_database() {
     }
     assert_eq!(status, StatusCode::OK, "expected 200 from /api/v1/users");
 
-    let list: ListUsersResp = serde_json::from_slice(&bytes)
-        .expect("failed to deserialize ListUsersResp");
+    let list: ListUsersResp =
+        serde_json::from_slice(&bytes).expect("failed to deserialize ListUsersResp");
 
     // The dev environment seeds 3 test users.
     assert!(
@@ -300,11 +297,15 @@ async fn e2e_get_user_by_edipi() {
         .unwrap();
 
     let resp = app.oneshot(req).await.unwrap();
-    assert_eq!(resp.status(), StatusCode::OK, "expected 200 from /api/v1/users/1234567890");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "expected 200 from /api/v1/users/1234567890"
+    );
 
     let bytes = body_bytes(resp).await;
-    let detail: UserDetailResp = serde_json::from_slice(&bytes)
-        .expect("failed to deserialize UserDetailResp");
+    let detail: UserDetailResp =
+        serde_json::from_slice(&bytes).expect("failed to deserialize UserDetailResp");
 
     assert_eq!(detail.edipi, "1234567890");
     // The seeded user's display name should contain "DOE" (DOE.JOHN.Q.1234567890).

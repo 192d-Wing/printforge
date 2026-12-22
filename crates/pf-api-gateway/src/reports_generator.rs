@@ -295,8 +295,7 @@ fn serialize_utilization_csv(record: &ReportRecord, printers: &[PrinterSummary])
             p.status,
             p.health_score.map_or(String::new(), |h| h.to_string()),
             p.health_score.map_or(String::new(), |h| h.to_string()),
-            p.last_polled_at
-                .map_or(String::new(), |t| t.to_rfc3339()),
+            p.last_polled_at.map_or(String::new(), |t| t.to_rfc3339()),
         );
     }
     out
@@ -474,11 +473,9 @@ mod tests {
                 Box::pin(async move {
                     let period = pf_accounting::BillingPeriod::new(from, to).unwrap();
                     let cc = CostCenter::new("ALL", "All Cost Centers").unwrap();
-                    Ok(
-                        pf_accounting::ChargebackReportBuilder::new(cc, period)
-                            .unwrap()
-                            .build(),
-                    )
+                    Ok(pf_accounting::ChargebackReportBuilder::new(cc, period)
+                        .unwrap()
+                        .build())
                 })
             }
             fn monthly_totals(
@@ -562,9 +559,7 @@ mod tests {
         let generator = build_report_generator(stub_ctx());
         let result = generator(sample_record(ReportKind::QuotaCompliance)).await;
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .contains("users service not wired"));
+        assert!(result.unwrap_err().contains("users service not wired"));
     }
 
     #[tokio::test]
@@ -572,9 +567,7 @@ mod tests {
         let generator = build_report_generator(stub_ctx());
         let result = generator(sample_record(ReportKind::Utilization)).await;
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .contains("fleet service not wired"));
+        assert!(result.unwrap_err().contains("fleet service not wired"));
     }
 
     #[tokio::test]

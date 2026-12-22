@@ -4,4 +4,4 @@
 # Clippy configuration for PrintForge workspace
 
 # Minimum supported Rust version — keeps lint suggestions compatible
-msrv = "1.85.0"
+msrv = "1.95.0"

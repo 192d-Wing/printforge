@@ -17,9 +17,7 @@ use pf_fleet_mgr::{
     StoredAlert,
 };
 
-use crate::alerts::{
-    Alert, AlertCategory, AlertListResponse, AlertSeverity, AlertState,
-};
+use crate::alerts::{Alert, AlertCategory, AlertListResponse, AlertSeverity, AlertState};
 use crate::error::AdminUiError;
 use crate::scope::{derive_scope, require_site_access, scope_to_installations};
 use crate::state::AdminState;
@@ -222,10 +220,7 @@ mod tests {
     fn to_admin_alert_maps_site_id_and_printer() {
         let mapped = to_admin_alert(sample("langley", FleetCategory::PrinterOffline));
         assert_eq!(mapped.site_id, SiteId("langley".to_string()));
-        assert_eq!(
-            mapped.printer_id,
-            Some(PrinterId::new("PRN-0001").unwrap())
-        );
+        assert_eq!(mapped.printer_id, Some(PrinterId::new("PRN-0001").unwrap()));
         assert_eq!(mapped.title, "Test alert");
         assert_eq!(mapped.description, "Extra detail");
     }
@@ -291,10 +286,7 @@ mod tests {
     #[test]
     fn map_severity_roundtrip() {
         assert_eq!(map_severity(FleetSeverity::Info), AlertSeverity::Info);
-        assert_eq!(
-            map_severity(FleetSeverity::Warning),
-            AlertSeverity::Warning
-        );
+        assert_eq!(map_severity(FleetSeverity::Warning), AlertSeverity::Warning);
         assert_eq!(
             map_severity(FleetSeverity::Critical),
             AlertSeverity::Critical

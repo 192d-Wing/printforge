@@ -12,10 +12,10 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use pf_common::identity::{Edipi, Role};
 use crate::error::ApiError;
 use crate::middleware::auth::{RequireAuth, is_admin};
 use crate::server::AppState;
+use pf_common::identity::{Edipi, Role};
 
 // ---------------------------------------------------------------------------
 // Request / Response types
@@ -124,9 +124,10 @@ async fn list_users(
         return Err(ApiError::forbidden(Uuid::now_v7()));
     }
 
-    let svc = state.user_service.as_ref().ok_or_else(|| {
-        ApiError::service_unavailable(Uuid::now_v7())
-    })?;
+    let svc = state
+        .user_service
+        .as_ref()
+        .ok_or_else(|| ApiError::service_unavailable(Uuid::now_v7()))?;
 
     let filter = pf_user_provisioning::UserFilter::default();
     let (users, total) = svc.list_users(&filter, 100, 0).map_err(|e| {
@@ -173,17 +174,16 @@ async fn get_user(
         return Err(ApiError::forbidden(Uuid::now_v7()));
     }
 
-    let svc = state.user_service.as_ref().ok_or_else(|| {
-        ApiError::service_unavailable(Uuid::now_v7())
-    })?;
+    let svc = state
+        .user_service
+        .as_ref()
+        .ok_or_else(|| ApiError::service_unavailable(Uuid::now_v7()))?;
 
-    let user = svc.get_user(&target_edipi).map_err(|e| {
-        match e {
-            pf_user_provisioning::ProvisioningError::UserNotFound { .. } => {
-                ApiError::not_found(Uuid::now_v7())
-            }
-            other => ApiError::internal(Uuid::now_v7(), other),
+    let user = svc.get_user(&target_edipi).map_err(|e| match e {
+        pf_user_provisioning::ProvisioningError::UserNotFound { .. } => {
+            ApiError::not_found(Uuid::now_v7())
         }
+        other => ApiError::internal(Uuid::now_v7(), other),
     })?;
 
     Ok(Json(UserDetailResponse {
@@ -217,18 +217,19 @@ async fn update_roles(
     let target_edipi = Edipi::new(&edipi)
         .map_err(|_| ApiError::bad_request(Uuid::now_v7(), "invalid EDIPI format"))?;
 
-    let svc = state.user_service.as_ref().ok_or_else(|| {
-        ApiError::service_unavailable(Uuid::now_v7())
-    })?;
+    let svc = state
+        .user_service
+        .as_ref()
+        .ok_or_else(|| ApiError::service_unavailable(Uuid::now_v7()))?;
 
-    let updated = svc.update_roles(&target_edipi, req.roles).map_err(|e| {
-        match e {
+    let updated = svc
+        .update_roles(&target_edipi, req.roles)
+        .map_err(|e| match e {
             pf_user_provisioning::ProvisioningError::UserNotFound { .. } => {
                 ApiError::not_found(Uuid::now_v7())
             }
             other => ApiError::internal(Uuid::now_v7(), other),
-        }
-    })?;
+        })?;
 
     Ok(Json(UpdateRolesResponse {
         edipi: updated.edipi.as_str().to_string(),
@@ -255,17 +256,16 @@ async fn suspend_user(
     let target_edipi = Edipi::new(&edipi)
         .map_err(|_| ApiError::bad_request(Uuid::now_v7(), "invalid EDIPI format"))?;
 
-    let svc = state.user_service.as_ref().ok_or_else(|| {
-        ApiError::service_unavailable(Uuid::now_v7())
-    })?;
+    let svc = state
+        .user_service
+        .as_ref()
+        .ok_or_else(|| ApiError::service_unavailable(Uuid::now_v7()))?;
 
-    svc.suspend_user(&target_edipi).map_err(|e| {
-        match e {
-            pf_user_provisioning::ProvisioningError::UserNotFound { .. } => {
-                ApiError::not_found(Uuid::now_v7())
-            }
-            other => ApiError::internal(Uuid::now_v7(), other),
+    svc.suspend_user(&target_edipi).map_err(|e| match e {
+        pf_user_provisioning::ProvisioningError::UserNotFound { .. } => {
+            ApiError::not_found(Uuid::now_v7())
         }
+        other => ApiError::internal(Uuid::now_v7(), other),
     })?;
 
     Ok(Json(SuspendUserResponse {

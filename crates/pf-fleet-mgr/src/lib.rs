@@ -29,9 +29,7 @@ pub mod snmp;
 pub mod telemetry;
 
 // Re-export primary types for ergonomic use by dependent crates.
-pub use alert_store::{
-    AlertRepository, AlertService, AlertServiceImpl, AlertState, StoredAlert,
-};
+pub use alert_store::{AlertRepository, AlertService, AlertServiceImpl, AlertState, StoredAlert};
 pub use alerting::{AlertCategory, AlertSeverity, FleetAlert};
 pub use config::FleetConfig;
 pub use discovery::{DiscoveredPrinter, DiscoveryMethod, PrinterLocation};

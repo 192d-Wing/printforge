@@ -221,9 +221,9 @@ impl GatewayConfig {
         let mut cfg = Self::default();
 
         if let Ok(v) = std::env::var("PF_GW_LISTEN_ADDR") {
-            cfg.listen_addr = v.parse().map_err(|e| {
-                anyhow::anyhow!("invalid PF_GW_LISTEN_ADDR '{v}': {e}")
-            })?;
+            cfg.listen_addr = v
+                .parse()
+                .map_err(|e| anyhow::anyhow!("invalid PF_GW_LISTEN_ADDR '{v}': {e}"))?;
         }
 
         if let Ok(v) = std::env::var("PF_GW_JWT_ISSUER") {
@@ -239,51 +239,51 @@ impl GatewayConfig {
         }
 
         if let Ok(v) = std::env::var("PF_GW_RATE_LIMIT_ENABLED") {
-            cfg.rate_limit.enabled = v.parse().map_err(|e| {
-                anyhow::anyhow!("invalid PF_GW_RATE_LIMIT_ENABLED '{v}': {e}")
-            })?;
+            cfg.rate_limit.enabled = v
+                .parse()
+                .map_err(|e| anyhow::anyhow!("invalid PF_GW_RATE_LIMIT_ENABLED '{v}': {e}"))?;
         }
 
         if let Ok(v) = std::env::var("PF_GW_MAX_BODY_SIZE") {
-            cfg.max_body_size = v.parse().map_err(|e| {
-                anyhow::anyhow!("invalid PF_GW_MAX_BODY_SIZE '{v}': {e}")
-            })?;
+            cfg.max_body_size = v
+                .parse()
+                .map_err(|e| anyhow::anyhow!("invalid PF_GW_MAX_BODY_SIZE '{v}': {e}"))?;
         }
 
         if let Ok(v) = std::env::var("PF_GW_MAX_UPLOAD_SIZE") {
-            cfg.max_upload_size = v.parse().map_err(|e| {
-                anyhow::anyhow!("invalid PF_GW_MAX_UPLOAD_SIZE '{v}': {e}")
-            })?;
+            cfg.max_upload_size = v
+                .parse()
+                .map_err(|e| anyhow::anyhow!("invalid PF_GW_MAX_UPLOAD_SIZE '{v}': {e}"))?;
         }
 
         if let Ok(v) = std::env::var("PF_GW_SHUTDOWN_TIMEOUT") {
-            cfg.shutdown_timeout_secs = v.parse().map_err(|e| {
-                anyhow::anyhow!("invalid PF_GW_SHUTDOWN_TIMEOUT '{v}': {e}")
-            })?;
+            cfg.shutdown_timeout_secs = v
+                .parse()
+                .map_err(|e| anyhow::anyhow!("invalid PF_GW_SHUTDOWN_TIMEOUT '{v}': {e}"))?;
         }
 
         if let Ok(v) = std::env::var("PF_GW_BACKGROUND_ENABLED") {
-            cfg.background.enabled = v.parse().map_err(|e| {
-                anyhow::anyhow!("invalid PF_GW_BACKGROUND_ENABLED '{v}': {e}")
-            })?;
+            cfg.background.enabled = v
+                .parse()
+                .map_err(|e| anyhow::anyhow!("invalid PF_GW_BACKGROUND_ENABLED '{v}': {e}"))?;
         }
 
         if let Ok(v) = std::env::var("PF_GW_ALERT_SWEEP_INTERVAL") {
-            cfg.background.alert_sweep_interval_secs = v.parse().map_err(|e| {
-                anyhow::anyhow!("invalid PF_GW_ALERT_SWEEP_INTERVAL '{v}': {e}")
-            })?;
+            cfg.background.alert_sweep_interval_secs = v
+                .parse()
+                .map_err(|e| anyhow::anyhow!("invalid PF_GW_ALERT_SWEEP_INTERVAL '{v}': {e}"))?;
         }
 
         if let Ok(v) = std::env::var("PF_GW_ALERT_RETENTION_DAYS") {
-            cfg.background.alert_retention_days = v.parse().map_err(|e| {
-                anyhow::anyhow!("invalid PF_GW_ALERT_RETENTION_DAYS '{v}': {e}")
-            })?;
+            cfg.background.alert_retention_days = v
+                .parse()
+                .map_err(|e| anyhow::anyhow!("invalid PF_GW_ALERT_RETENTION_DAYS '{v}': {e}"))?;
         }
 
         if let Ok(v) = std::env::var("PF_GW_REPORT_POLL_INTERVAL") {
-            cfg.background.report_poll_interval_secs = v.parse().map_err(|e| {
-                anyhow::anyhow!("invalid PF_GW_REPORT_POLL_INTERVAL '{v}': {e}")
-            })?;
+            cfg.background.report_poll_interval_secs = v
+                .parse()
+                .map_err(|e| anyhow::anyhow!("invalid PF_GW_REPORT_POLL_INTERVAL '{v}': {e}"))?;
         }
 
         if let Ok(v) = std::env::var("PF_GW_REPORTS_S3_BUCKET") {

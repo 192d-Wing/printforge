@@ -103,12 +103,15 @@ async fn get_quota(
     State(state): State<AppState>,
     RequireAuth(identity): RequireAuth,
 ) -> Result<Json<QuotaStatusResponse>, ApiError> {
-    let svc = state.accounting_service.as_ref()
+    let svc = state
+        .accounting_service
+        .as_ref()
         .ok_or_else(|| ApiError::service_unavailable(Uuid::now_v7()))?;
 
-    let status = svc.get_quota_status(identity.edipi).await.map_err(|e| {
-        ApiError::internal(Uuid::now_v7(), e)
-    })?;
+    let status = svc
+        .get_quota_status(identity.edipi)
+        .await
+        .map_err(|e| ApiError::internal(Uuid::now_v7(), e))?;
 
     Ok(Json(QuotaStatusResponse {
         edipi: status.edipi.as_str().to_string(),
@@ -135,7 +138,9 @@ async fn get_chargeback_report(
         return Err(ApiError::forbidden(Uuid::now_v7()));
     }
 
-    let svc = state.accounting_service.as_ref()
+    let svc = state
+        .accounting_service
+        .as_ref()
         .ok_or_else(|| ApiError::service_unavailable(Uuid::now_v7()))?;
 
     let now = Utc::now();
@@ -146,23 +151,21 @@ async fn get_chargeback_report(
     let to_date = to_dt.date_naive();
 
     let cost_center_filter = params.cost_center.as_ref().map(|code| {
-        pf_common::job::CostCenter::new(code, code)
-            .unwrap_or_else(|_| pf_common::job::CostCenter::new("ALL", "All Cost Centers")
-                .expect("static cost center values are valid"))
+        pf_common::job::CostCenter::new(code, code).unwrap_or_else(|_| {
+            pf_common::job::CostCenter::new("ALL", "All Cost Centers")
+                .expect("static cost center values are valid")
+        })
     });
 
-    let report = svc.get_chargeback_report(
-        from_date,
-        to_date,
-        cost_center_filter,
-    ).await.map_err(|e| {
-        match e {
+    let report = svc
+        .get_chargeback_report(from_date, to_date, cost_center_filter)
+        .await
+        .map_err(|e| match e {
             pf_accounting::AccountingError::InvalidChargebackPeriod { .. } => {
                 ApiError::bad_request(Uuid::now_v7(), e.to_string())
             }
             other => ApiError::internal(Uuid::now_v7(), other),
-        }
-    })?;
+        })?;
 
     Ok(Json(ChargebackReportResponse {
         from: from_dt,

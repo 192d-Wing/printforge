@@ -277,19 +277,15 @@ mod tests {
 
     #[test]
     fn xerox_part_number_mapping_for_known_model() {
-        let part = XeroxSupplyClient::map_part_number(
-            "Xerox VersaLink C405",
-            &ConsumableKind::TonerCyan,
-        );
+        let part =
+            XeroxSupplyClient::map_part_number("Xerox VersaLink C405", &ConsumableKind::TonerCyan);
         assert_eq!(part, Some("106R03526"));
     }
 
     #[test]
     fn xerox_part_number_mapping_returns_none_for_unknown() {
-        let part = XeroxSupplyClient::map_part_number(
-            "Unknown Printer",
-            &ConsumableKind::TonerBlack,
-        );
+        let part =
+            XeroxSupplyClient::map_part_number("Unknown Printer", &ConsumableKind::TonerBlack);
         assert!(part.is_none());
     }
 

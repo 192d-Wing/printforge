@@ -137,9 +137,8 @@ pub fn validate_saml_response_with_request_id(
         AuthError::SamlError("invalid base64 encoding".to_string())
     })?;
 
-    let xml_str = String::from_utf8(xml_bytes).map_err(|_| {
-        AuthError::SamlError("SAML response is not valid UTF-8".to_string())
-    })?;
+    let xml_str = String::from_utf8(xml_bytes)
+        .map_err(|_| AuthError::SamlError("SAML response is not valid UTF-8".to_string()))?;
 
     // Step 2: Parse the XML to extract relevant fields.
     // We use basic string parsing here. A production implementation should
@@ -163,13 +162,13 @@ pub fn validate_saml_response_with_request_id(
     }
 
     // Step 4: Validate the Audience restriction.
-    if let Some(ref audience) = parsed.audience {
-        if *audience != config.sp_entity_id {
-            warn!("SAML Audience restriction mismatch");
-            return Err(AuthError::SamlError(
-                "audience restriction does not match SP entity ID".to_string(),
-            ));
-        }
+    if let Some(ref audience) = parsed.audience
+        && *audience != config.sp_entity_id
+    {
+        warn!("SAML Audience restriction mismatch");
+        return Err(AuthError::SamlError(
+            "audience restriction does not match SP entity ID".to_string(),
+        ));
     }
 
     // TODO(pf-auth): Verify XML digital signature against the IdP signing
@@ -177,9 +176,9 @@ pub fn validate_saml_response_with_request_id(
     // assertion forgery. Use the saml-rs crate or xmlsec bindings.
 
     // Step 5: Extract the NameID and build the assertion.
-    let name_id = parsed.name_id.ok_or_else(|| {
-        AuthError::SamlError("missing NameID in SAML assertion".to_string())
-    })?;
+    let name_id = parsed
+        .name_id
+        .ok_or_else(|| AuthError::SamlError("missing NameID in SAML assertion".to_string()))?;
 
     Ok(SamlAssertion {
         name_id,
@@ -201,13 +200,10 @@ pub fn validate_saml_response_with_request_id(
 /// Returns `AuthError::SamlError` if the EDIPI cannot be extracted.
 pub fn identity_from_assertion(assertion: &SamlAssertion) -> Result<Identity, AuthError> {
     // Try NameID as raw EDIPI first, then as DoD CN.
-    let edipi = Edipi::new(&assertion.name_id)
-        .or_else(|_| {
-            crate::certificate::extract_edipi_from_cn(&assertion.name_id)
-                .map_err(|_| AuthError::SamlError(
-                    "NameID does not contain a valid EDIPI".to_string(),
-                ))
-        })?;
+    let edipi = Edipi::new(&assertion.name_id).or_else(|_| {
+        crate::certificate::extract_edipi_from_cn(&assertion.name_id)
+            .map_err(|_| AuthError::SamlError("NameID does not contain a valid EDIPI".to_string()))
+    })?;
 
     // Extract name and org from attributes if available.
     let name = find_attribute(&assertion.attributes, "displayName")
@@ -300,10 +296,7 @@ fn extract_xml_element_text(xml: &str, tag_name: &str) -> Option<String> {
             };
             let content = &after_tag[content_start..];
             // Find closing tag.
-            let close_patterns = [
-                format!("</{tag_name}>"),
-                format!("</saml:{tag_name}>"),
-            ];
+            let close_patterns = [format!("</{tag_name}>"), format!("</saml:{tag_name}>")];
             for close in &close_patterns {
                 if let Some(end_pos) = content.find(close.as_str()) {
                     let text = content[..end_pos].trim().to_string();
@@ -368,8 +361,7 @@ fn extract_roles_from_attributes(attributes: &[(String, String)]) -> Vec<Role> {
             } else if value == "PrintForge-Auditor" && !roles.contains(&Role::Auditor) {
                 roles.push(Role::Auditor);
             } else if let Some(site_id) = value.strip_prefix("PrintForge-SiteAdmin-") {
-                let site_role =
-                    Role::SiteAdmin(pf_common::identity::SiteId(site_id.to_string()));
+                let site_role = Role::SiteAdmin(pf_common::identity::SiteId(site_id.to_string()));
                 if !roles.contains(&site_role) {
                     roles.push(site_role);
                 }
@@ -402,11 +394,7 @@ mod tests {
     }
 
     /// Build a minimal SAML response XML for testing.
-    fn build_test_saml_response(
-        in_response_to: &str,
-        audience: &str,
-        name_id: &str,
-    ) -> String {
+    fn build_test_saml_response(in_response_to: &str, audience: &str, name_id: &str) -> String {
         format!(
             r#"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"
                 xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"
@@ -484,19 +472,13 @@ mod tests {
         let b64 = encode_b64(&xml);
 
         // Correct request ID should succeed.
-        let result = validate_saml_response_with_request_id(
-            &config,
-            &b64,
-            Some("_pf_original-request-id"),
-        );
+        let result =
+            validate_saml_response_with_request_id(&config, &b64, Some("_pf_original-request-id"));
         assert!(result.is_ok());
 
         // Wrong request ID should fail.
-        let result = validate_saml_response_with_request_id(
-            &config,
-            &b64,
-            Some("_pf_WRONG-request-id"),
-        );
+        let result =
+            validate_saml_response_with_request_id(&config, &b64, Some("_pf_WRONG-request-id"));
         assert!(result.is_err());
         let err = format!("{:?}", result.unwrap_err());
         assert!(err.contains("InResponseTo"));
@@ -507,11 +489,7 @@ mod tests {
         // NIST 800-53 Rev 5: IA-8 — Identification and Authentication
         // Evidence: EDIPI is correctly extracted from the NameID element.
         let config = test_saml_config();
-        let xml = build_test_saml_response(
-            "_pf_req-123",
-            &config.sp_entity_id,
-            "1234567890",
-        );
+        let xml = build_test_saml_response("_pf_req-123", &config.sp_entity_id, "1234567890");
         let b64 = encode_b64(&xml);
 
         let assertion = validate_saml_response(&config, &b64).unwrap();
@@ -555,11 +533,8 @@ mod tests {
     fn saml_extracts_edipi_from_dod_cn_name_id() {
         // NameID in DoD CN format should also work.
         let config = test_saml_config();
-        let xml = build_test_saml_response(
-            "_pf_req-456",
-            &config.sp_entity_id,
-            "DOE.JOHN.Q.9876543210",
-        );
+        let xml =
+            build_test_saml_response("_pf_req-456", &config.sp_entity_id, "DOE.JOHN.Q.9876543210");
         let b64 = encode_b64(&xml);
 
         let assertion = validate_saml_response(&config, &b64).unwrap();
@@ -570,29 +545,31 @@ mod tests {
     #[test]
     fn saml_extracts_attributes() {
         let config = test_saml_config();
-        let xml = build_test_saml_response(
-            "_pf_req-789",
-            &config.sp_entity_id,
-            "1234567890",
-        );
+        let xml = build_test_saml_response("_pf_req-789", &config.sp_entity_id, "1234567890");
         let b64 = encode_b64(&xml);
 
         let assertion = validate_saml_response(&config, &b64).unwrap();
 
         // Should have extracted displayName and Role attributes.
-        assert!(assertion.attributes.iter().any(|(k, v)| k == "displayName" && v == "John Q Doe"));
-        assert!(assertion.attributes.iter().any(|(k, v)| k == "Role" && v == "PrintForge-FleetAdmin"));
+        assert!(
+            assertion
+                .attributes
+                .iter()
+                .any(|(k, v)| k == "displayName" && v == "John Q Doe")
+        );
+        assert!(
+            assertion
+                .attributes
+                .iter()
+                .any(|(k, v)| k == "Role" && v == "PrintForge-FleetAdmin")
+        );
         assert_eq!(assertion.session_index.as_deref(), Some("session-idx-001"));
     }
 
     #[test]
     fn saml_identity_includes_roles_from_attributes() {
         let config = test_saml_config();
-        let xml = build_test_saml_response(
-            "_pf_req-789",
-            &config.sp_entity_id,
-            "1234567890",
-        );
+        let xml = build_test_saml_response("_pf_req-789", &config.sp_entity_id, "1234567890");
         let b64 = encode_b64(&xml);
 
         let assertion = validate_saml_response(&config, &b64).unwrap();

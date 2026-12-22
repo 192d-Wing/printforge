@@ -97,14 +97,13 @@ async fn get_kpis(
     // fleet/jobs/accounting handle DOES 503 because those numbers would be
     // misleading; a missing alert count is obvious (zero).
     let active_alerts = match state.alerts.as_ref() {
-        Some(svc) => {
-            svc.list_scoped(installations, Some(AlertState::Active), 1, 0)
-                .await
-                .map(|(_, total)| total)
-                .map_err(|e| AdminUiError::Internal {
-                    source: Box::new(e),
-                })?
-        }
+        Some(svc) => svc
+            .list_scoped(installations, Some(AlertState::Active), 1, 0)
+            .await
+            .map(|(_, total)| total)
+            .map_err(|e| AdminUiError::Internal {
+                source: Box::new(e),
+            })?,
         None => 0,
     };
 

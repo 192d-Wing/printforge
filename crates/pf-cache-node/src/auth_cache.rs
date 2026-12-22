@@ -256,7 +256,7 @@ mod tests {
 
     fn test_config() -> AuthCacheConfig {
         AuthCacheConfig {
-            ttl: Duration::from_secs(3600),
+            ttl: Duration::from_hours(1),
             max_entries: 100,
         }
     }
@@ -348,6 +348,6 @@ mod tests {
     #[test]
     fn default_auth_cache_ttl_is_four_hours() {
         let config = AuthCacheConfig::default();
-        assert_eq!(config.ttl, Duration::from_secs(4 * 3600));
+        assert_eq!(config.ttl, Duration::from_hours(4));
     }
 }

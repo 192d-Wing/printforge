@@ -85,7 +85,7 @@ pub struct AuthCacheConfig {
 impl Default for AuthCacheConfig {
     fn default() -> Self {
         Self {
-            ttl: Duration::from_secs(4 * 60 * 60), // 4 hours
+            ttl: Duration::from_hours(4), // 4 hours
             max_entries: 10_000,
         }
     }
@@ -129,7 +129,7 @@ impl Default for FleetProxyConfig {
     fn default() -> Self {
         Self {
             snmp_credentials_path: PathBuf::from("/etc/printforge/snmp.conf"),
-            poll_interval: Duration::from_secs(60),
+            poll_interval: Duration::from_mins(1),
         }
     }
 }
@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn auth_cache_default_ttl_is_four_hours() {
         let cfg = AuthCacheConfig::default();
-        assert_eq!(cfg.ttl, Duration::from_secs(4 * 60 * 60));
+        assert_eq!(cfg.ttl, Duration::from_hours(4));
     }
 
     #[test]
@@ -376,11 +376,12 @@ mod tests {
         // We cannot call set_var/remove_var because edition 2024 marks them unsafe
         // and the crate uses #![forbid(unsafe_code)].
         let mut cfg = test_cache_node_config();
-        cfg.apply_env_overrides().expect("apply_env_overrides should succeed");
+        cfg.apply_env_overrides()
+            .expect("apply_env_overrides should succeed");
 
         assert_eq!(cfg.heartbeat.interval, Duration::from_secs(30));
         assert_eq!(cfg.heartbeat.ddil_threshold, 3);
-        assert_eq!(cfg.auth_cache.ttl, Duration::from_secs(4 * 60 * 60));
+        assert_eq!(cfg.auth_cache.ttl, Duration::from_hours(4));
     }
 
     #[test]

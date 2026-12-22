@@ -8,7 +8,7 @@
 
 use proptest::prelude::*;
 
-use pf_auth::certificate::{extract_edipi_from_cn, ParsedCertificate};
+use pf_auth::certificate::{ParsedCertificate, extract_edipi_from_cn};
 
 proptest! {
     /// Arbitrary string input to `extract_edipi_from_cn()` must never panic.

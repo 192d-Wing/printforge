@@ -33,8 +33,7 @@ use crate::error::CommonError;
 /// Returns [`CommonError::Config`] if the OpenTelemetry pipeline fails
 /// to initialize (e.g., invalid endpoint).
 pub fn init_telemetry(service_name: &str) -> Result<(), CommonError> {
-    let env_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("info"));
+    let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
 
     if std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT").is_ok() {
         init_with_otlp(service_name, env_filter)
@@ -46,20 +45,22 @@ pub fn init_telemetry(service_name: &str) -> Result<(), CommonError> {
 
 /// Initialize tracing with an OTLP exporter layer.
 fn init_with_otlp(service_name: &str, env_filter: EnvFilter) -> Result<(), CommonError> {
-    use opentelemetry::trace::TracerProvider;
     use opentelemetry::KeyValue;
+    use opentelemetry::trace::TracerProvider;
     use opentelemetry_otlp::SpanExporter;
 
-    let exporter = SpanExporter::builder()
-        .with_tonic()
-        .build()
-        .map_err(|e| CommonError::Config {
-            message: format!("failed to build OTLP exporter: {e}"),
-        })?;
+    let exporter =
+        SpanExporter::builder()
+            .with_tonic()
+            .build()
+            .map_err(|e| CommonError::Config {
+                message: format!("failed to build OTLP exporter: {e}"),
+            })?;
 
-    let resource = opentelemetry_sdk::Resource::new(vec![
-        KeyValue::new("service.name", service_name.to_owned()),
-    ]);
+    let resource = opentelemetry_sdk::Resource::new(vec![KeyValue::new(
+        "service.name",
+        service_name.to_owned(),
+    )]);
 
     let provider = opentelemetry_sdk::trace::TracerProvider::builder()
         .with_batch_exporter(exporter, opentelemetry_sdk::runtime::Tokio)

@@ -162,9 +162,8 @@ pub fn parse_crl_der(der_bytes: &[u8]) -> Result<ParsedCrl, AuthError> {
         ));
     }
 
-    let (_, crl) = CertificateRevocationList::from_der(der_bytes).map_err(|e| {
-        AuthError::CrlCheckFailed(format!("failed to parse CRL DER: {e}"))
-    })?;
+    let (_, crl) = CertificateRevocationList::from_der(der_bytes)
+        .map_err(|e| AuthError::CrlCheckFailed(format!("failed to parse CRL DER: {e}")))?;
 
     let issuer_dn = crl.tbs_cert_list.issuer.to_string();
 
@@ -214,9 +213,8 @@ pub fn check_crl_freshness(crl_der: &[u8]) -> Result<(), AuthError> {
         ));
     }
 
-    let (_, crl) = CertificateRevocationList::from_der(crl_der).map_err(|e| {
-        AuthError::CrlCheckFailed(format!("failed to parse CRL DER: {e}"))
-    })?;
+    let (_, crl) = CertificateRevocationList::from_der(crl_der)
+        .map_err(|e| AuthError::CrlCheckFailed(format!("failed to parse CRL DER: {e}")))?;
 
     let tbs = &crl.tbs_cert_list;
 
@@ -317,9 +315,7 @@ mod tests {
         let revoked: Vec<rcgen::RevokedCertParams> = revoked_serials
             .iter()
             .map(|serial| rcgen::RevokedCertParams {
-                serial_number: rcgen::SerialNumber::from_slice(
-                    &serial.to_be_bytes(),
-                ),
+                serial_number: rcgen::SerialNumber::from_slice(&serial.to_be_bytes()),
                 revocation_time: rcgen::date_time_ymd(2025, 1, 1),
                 reason_code: Some(rcgen::RevocationReason::KeyCompromise),
                 invalidity_date: None,

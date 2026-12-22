@@ -43,7 +43,13 @@ impl<R: AuditRepository + 'static> AuditService for AuditServiceImpl<R> {
     fn query_events(
         &self,
         query: AuditQuery,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(Vec<AuditEvent>, u64), AuditError>> + Send + '_>> {
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<(Vec<AuditEvent>, u64), AuditError>>
+                + Send
+                + '_,
+        >,
+    > {
         Box::pin(async move {
             query.validate()?;
 
@@ -76,7 +82,9 @@ impl<R: AuditRepository + 'static> AuditService for AuditServiceImpl<R> {
         control_family: String,
         from: DateTime<Utc>,
         to: DateTime<Utc>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<NistEvidenceReport, AuditError>> + Send + '_>> {
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<NistEvidenceReport, AuditError>> + Send + '_>,
+    > {
         Box::pin(async move {
             // --- Validate inputs ---
             if control_family.trim().is_empty() {
@@ -351,7 +359,10 @@ mod tests {
             let store = self.events.lock().expect("lock poisoned");
             let filtered = query.filter(&store);
             // Compute total count without pagination
-            let total = store.iter().filter(|e| unpaginated_matches(query, e)).count() as u64;
+            let total = store
+                .iter()
+                .filter(|e| unpaginated_matches(query, e))
+                .count() as u64;
             let limit = query.limit.unwrap_or(1000);
             let offset = query.offset.unwrap_or(0);
 
@@ -382,11 +393,7 @@ mod tests {
     // Test helpers
     // -----------------------------------------------------------------------
 
-    fn make_event(
-        action: EventKind,
-        outcome: Outcome,
-        nist_control: &str,
-    ) -> AuditEvent {
+    fn make_event(action: EventKind, outcome: Outcome, nist_control: &str) -> AuditEvent {
         AuditEvent {
             id: Uuid::new_v4(),
             timestamp: Utc::now(),
@@ -417,7 +424,11 @@ mod tests {
         let (repo, svc) = make_service();
         repo.add(make_event(EventKind::AuthSuccess, Outcome::Success, "IA-2"));
         repo.add(make_event(EventKind::AuthFailure, Outcome::Failure, "IA-2"));
-        repo.add(make_event(EventKind::JobSubmitted, Outcome::Success, "AU-12"));
+        repo.add(make_event(
+            EventKind::JobSubmitted,
+            Outcome::Success,
+            "AU-12",
+        ));
 
         let query = AuditQuery {
             actions: Some(vec![EventKind::AuthSuccess]),
@@ -496,7 +507,10 @@ mod tests {
         let from = Utc::now() - Duration::hours(1);
         let to = Utc::now() + Duration::hours(1);
 
-        let report = svc.export_nist_evidence("IA".to_string(), from, to).await.unwrap();
+        let report = svc
+            .export_nist_evidence("IA".to_string(), from, to)
+            .await
+            .unwrap();
 
         assert_eq!(report.control_family, "IA");
         assert_eq!(report.total_events, 3);
@@ -533,7 +547,10 @@ mod tests {
         let from = Utc::now() - Duration::hours(1);
         let to = Utc::now() + Duration::hours(1);
 
-        let report = svc.export_nist_evidence("AU".to_string(), from, to).await.unwrap();
+        let report = svc
+            .export_nist_evidence("AU".to_string(), from, to)
+            .await
+            .unwrap();
 
         // AU family should produce 5 artifacts (AU-2, AU-3, AU-6, AU-9, AU-12)
         assert_eq!(report.artifacts.len(), 5);
@@ -555,7 +572,10 @@ mod tests {
         let from = Utc::now() - Duration::hours(1);
         let to = Utc::now() + Duration::hours(1);
 
-        let report = svc.export_nist_evidence("ZZ".to_string(), from, to).await.unwrap();
+        let report = svc
+            .export_nist_evidence("ZZ".to_string(), from, to)
+            .await
+            .unwrap();
 
         assert_eq!(report.control_family, "ZZ");
         assert_eq!(report.artifacts.len(), 1);
@@ -568,7 +588,10 @@ mod tests {
         let from = Utc::now() - Duration::hours(1);
         let to = Utc::now() + Duration::hours(1);
 
-        let report = svc.export_nist_evidence("AU".to_string(), from, to).await.unwrap();
+        let report = svc
+            .export_nist_evidence("AU".to_string(), from, to)
+            .await
+            .unwrap();
         let json = serde_json::to_string(&report).unwrap();
 
         assert!(json.contains("\"control_family\":\"AU\""));

@@ -11,14 +11,10 @@
 use pf_common::fleet::PrinterId;
 
 use crate::error::FleetError;
-use crate::health::{
-    HealthInput, HealthWeights, compute_health_score,
-};
+use crate::health::{HealthInput, HealthWeights, compute_health_score};
 use crate::inventory::{PrinterQuery, PrinterRecord, PrinterStatusCounts};
 use crate::repository::PrinterRepository;
-use crate::service::{
-    FleetService, PrinterDetail, PrinterStatusInfo, PrinterSummary,
-};
+use crate::service::{FleetService, PrinterDetail, PrinterStatusInfo, PrinterSummary};
 
 /// Default [`FleetService`] implementation.
 ///
@@ -104,8 +100,8 @@ fn to_status_info(
         active_error_count: u32::from(record.status == pf_common::fleet::PrinterStatus::Error),
     };
 
-    let health_score = compute_health_score(&health_input, weights)
-        .map_err(FleetError::HealthScore)?;
+    let health_score =
+        compute_health_score(&health_input, weights).map_err(FleetError::HealthScore)?;
 
     Ok(PrinterStatusInfo {
         id: record.id.clone(),
@@ -123,7 +119,13 @@ impl<R: PrinterRepository + 'static> FleetService for FleetServiceImpl<R> {
         filter: PrinterQuery,
         limit: u32,
         offset: u32,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(Vec<PrinterSummary>, u64), FleetError>> + Send + '_>> {
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<(Vec<PrinterSummary>, u64), FleetError>>
+                + Send
+                + '_,
+        >,
+    > {
         Box::pin(async move {
             // Build a paginated query from the caller's filter.
             let paginated = PrinterQuery {
@@ -160,7 +162,9 @@ impl<R: PrinterRepository + 'static> FleetService for FleetServiceImpl<R> {
     fn get_printer(
         &self,
         id: PrinterId,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<PrinterDetail, FleetError>> + Send + '_>> {
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<PrinterDetail, FleetError>> + Send + '_>,
+    > {
         Box::pin(async move {
             let record = self.repo.get_by_id(&id).await?;
             Ok(to_detail(&record))
@@ -170,7 +174,9 @@ impl<R: PrinterRepository + 'static> FleetService for FleetServiceImpl<R> {
     fn get_printer_status(
         &self,
         id: PrinterId,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<PrinterStatusInfo, FleetError>> + Send + '_>> {
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<PrinterStatusInfo, FleetError>> + Send + '_>,
+    > {
         Box::pin(async move {
             let record = self.repo.get_by_id(&id).await?;
             to_status_info(&record, &self.health_weights)
@@ -180,7 +186,9 @@ impl<R: PrinterRepository + 'static> FleetService for FleetServiceImpl<R> {
     fn status_summary(
         &self,
         installations: Vec<String>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<PrinterStatusCounts, FleetError>> + Send + '_>> {
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<PrinterStatusCounts, FleetError>> + Send + '_>,
+    > {
         Box::pin(async move { self.repo.count_by_status(&installations).await })
     }
 }
@@ -251,11 +259,7 @@ mod tests {
                 .ok_or(FleetError::PrinterNotFound)
         }
 
-        async fn update(
-            &self,
-            id: &PrinterId,
-            update: &PrinterUpdate,
-        ) -> Result<(), FleetError> {
+        async fn update(&self, id: &PrinterId, update: &PrinterUpdate) -> Result<(), FleetError> {
             let mut map = self.printers.lock().unwrap();
             let record = map
                 .get_mut(id.as_str())
@@ -282,35 +286,35 @@ mod tests {
             let mut results: Vec<PrinterRecord> = map
                 .values()
                 .filter(|r| {
-                    if let Some(ref inst) = query.installation {
-                        if r.location.installation != *inst {
-                            return false;
-                        }
+                    if let Some(ref inst) = query.installation
+                        && r.location.installation != *inst
+                    {
+                        return false;
                     }
                     if !query.installations.is_empty()
                         && !query.installations.contains(&r.location.installation)
                     {
                         return false;
                     }
-                    if let Some(ref building) = query.building {
-                        if r.location.building != *building {
-                            return false;
-                        }
+                    if let Some(ref building) = query.building
+                        && r.location.building != *building
+                    {
+                        return false;
                     }
-                    if let Some(status) = query.status {
-                        if r.status != status {
-                            return false;
-                        }
+                    if let Some(status) = query.status
+                        && r.status != status
+                    {
+                        return false;
                     }
-                    if let Some(ref vendor) = query.vendor {
-                        if r.model.vendor != *vendor {
-                            return false;
-                        }
+                    if let Some(ref vendor) = query.vendor
+                        && r.model.vendor != *vendor
+                    {
+                        return false;
                     }
-                    if let Some(ref model) = query.model {
-                        if !r.model.model.contains(model.as_str()) {
-                            return false;
-                        }
+                    if let Some(ref model) = query.model
+                        && !r.model.model.contains(model.as_str())
+                    {
+                        return false;
                     }
                     if let Some(threshold) = query.health_below {
                         if let Some(score) = r.health_score {
@@ -339,9 +343,18 @@ mod tests {
         async fn summary(&self) -> Result<FleetSummary, FleetError> {
             let map = self.printers.lock().unwrap();
             let total = map.len() as u64;
-            let online = map.values().filter(|r| r.status == PrinterStatus::Online).count() as u64;
-            let offline = map.values().filter(|r| r.status == PrinterStatus::Offline).count() as u64;
-            let error = map.values().filter(|r| r.status == PrinterStatus::Error).count() as u64;
+            let online = map
+                .values()
+                .filter(|r| r.status == PrinterStatus::Online)
+                .count() as u64;
+            let offline = map
+                .values()
+                .filter(|r| r.status == PrinterStatus::Offline)
+                .count() as u64;
+            let error = map
+                .values()
+                .filter(|r| r.status == PrinterStatus::Error)
+                .count() as u64;
             let maintenance = map
                 .values()
                 .filter(|r| r.status == PrinterStatus::Maintenance)
@@ -354,7 +367,9 @@ mod tests {
                 0.0
             } else {
                 #[allow(clippy::cast_precision_loss)] // printer count fits in f64
-                { scores.iter().sum::<f64>() / scores.len() as f64 }
+                {
+                    scores.iter().sum::<f64>() / scores.len() as f64
+                }
             };
             Ok(FleetSummary {
                 total_printers: total,
@@ -379,9 +394,7 @@ mod tests {
             let map = self.printers.lock().unwrap();
             let mut counts = PrinterStatusCounts::default();
             for r in map.values() {
-                if !installations.is_empty()
-                    && !installations.contains(&r.location.installation)
-                {
+                if !installations.is_empty() && !installations.contains(&r.location.installation) {
                     continue;
                 }
                 match r.status {
@@ -546,9 +559,8 @@ mod tests {
     async fn nist_cm8_get_printer_returns_full_detail() {
         // NIST CM-8: System Component Inventory
         // Verifies that full hardware, firmware, network, and location detail is returned.
-        let repo = MockRepository::with_records(vec![
-            make_test_record("PRN-0001", PrinterStatus::Online),
-        ]);
+        let repo =
+            MockRepository::with_records(vec![make_test_record("PRN-0001", PrinterStatus::Online)]);
         let svc = FleetServiceImpl::new(repo);
 
         let detail = svc
@@ -568,9 +580,7 @@ mod tests {
         let repo = MockRepository::new();
         let svc = FleetServiceImpl::new(repo);
 
-        let result = svc
-            .get_printer(PrinterId::new("PRN-9999").unwrap())
-            .await;
+        let result = svc.get_printer(PrinterId::new("PRN-9999").unwrap()).await;
 
         assert!(matches!(result, Err(FleetError::PrinterNotFound)));
     }
@@ -579,9 +589,8 @@ mod tests {
     async fn nist_si4_get_printer_status_returns_monitoring_data() {
         // NIST SI-4: System Monitoring
         // Verifies that status, supply levels, and health score are returned.
-        let repo = MockRepository::with_records(vec![
-            make_test_record("PRN-0001", PrinterStatus::Online),
-        ]);
+        let repo =
+            MockRepository::with_records(vec![make_test_record("PRN-0001", PrinterStatus::Online)]);
         let svc = FleetServiceImpl::new(repo);
 
         let status = svc
@@ -630,7 +639,9 @@ mod tests {
             .await
             .unwrap();
 
-        let score = status.health_score.expect("health score should be computed");
+        let score = status
+            .health_score
+            .expect("health score should be computed");
         // An error-state printer with low supplies should score poorly.
         assert!(
             score.overall < 50,
@@ -641,9 +652,8 @@ mod tests {
 
     #[tokio::test]
     async fn custom_health_weights_are_applied() {
-        let repo = MockRepository::with_records(vec![
-            make_test_record("PRN-0001", PrinterStatus::Online),
-        ]);
+        let repo =
+            MockRepository::with_records(vec![make_test_record("PRN-0001", PrinterStatus::Online)]);
 
         let weights = HealthWeights {
             connectivity: 50,

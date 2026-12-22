@@ -51,7 +51,13 @@ where
     fn get_quota_status(
         &self,
         edipi: Edipi,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<QuotaStatusResponse, AccountingError>> + Send + '_>> {
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<QuotaStatusResponse, AccountingError>>
+                + Send
+                + '_,
+        >,
+    > {
         Box::pin(async move {
             let counter = self.repo.get_quota_counter(&edipi).await?;
 
@@ -91,7 +97,11 @@ where
         from: NaiveDate,
         to: NaiveDate,
         cost_center_filter: Option<CostCenter>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ChargebackReport, AccountingError>> + Send + '_>> {
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<ChargebackReport, AccountingError>> + Send + '_,
+        >,
+    > {
         Box::pin(async move {
             let period = BillingPeriod::new(from, to)?;
 
@@ -150,10 +160,10 @@ where
         installations: Vec<String>,
         start: NaiveDate,
         end: NaiveDate,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<MonthlyTotals, AccountingError>> + Send + '_>> {
-        Box::pin(async move {
-            self.repo.monthly_totals(&installations, start, end).await
-        })
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<MonthlyTotals, AccountingError>> + Send + '_>,
+    > {
+        Box::pin(async move { self.repo.monthly_totals(&installations, start, end).await })
     }
 
     fn get_quota_status_bulk(
@@ -180,9 +190,7 @@ where
                         edipi: counter.edipi.clone(),
                         page_limit: counter.page_limit,
                         pages_used: counter.pages_used,
-                        pages_remaining: counter
-                            .page_limit
-                            .saturating_sub(counter.pages_used),
+                        pages_remaining: counter.page_limit.saturating_sub(counter.pages_used),
                         color_page_limit: counter.color_page_limit,
                         color_pages_used: counter.color_pages_used,
                         color_pages_remaining: counter
@@ -265,17 +273,13 @@ mod tests {
                 .job_costs
                 .iter()
                 .filter(|jc| {
-                    jc.calculated_at.date_naive() >= start
-                        && jc.calculated_at.date_naive() <= end
+                    jc.calculated_at.date_naive() >= start && jc.calculated_at.date_naive() <= end
                 })
                 .cloned()
                 .collect())
         }
 
-        async fn get_quota_counter(
-            &self,
-            edipi: &Edipi,
-        ) -> Result<QuotaCounter, AccountingError> {
+        async fn get_quota_counter(&self, edipi: &Edipi) -> Result<QuotaCounter, AccountingError> {
             self.quota_counters
                 .iter()
                 .find(|qc| qc.edipi == *edipi)
@@ -296,10 +300,7 @@ mod tests {
             Ok(out)
         }
 
-        async fn save_quota_counter(
-            &self,
-            _counter: &QuotaCounter,
-        ) -> Result<(), AccountingError> {
+        async fn save_quota_counter(&self, _counter: &QuotaCounter) -> Result<(), AccountingError> {
             Ok(())
         }
 
@@ -464,7 +465,7 @@ mod tests {
         let repo = MockRepo::default();
         let svc = AccountingServiceImpl::new(repo);
 
-        let unknown = Edipi::new("9999999999").unwrap();
+        let unknown = Edipi::new("0000000000").unwrap();
         let result = svc.get_quota_status(unknown).await;
 
         assert!(result.is_err());
@@ -478,10 +479,7 @@ mod tests {
         let ts = Utc.with_ymd_and_hms(2026, 3, 15, 10, 0, 0).unwrap();
 
         let repo = MockRepo {
-            job_costs: vec![
-                test_job_cost(&cc, ts),
-                test_color_job_cost(&cc, ts),
-            ],
+            job_costs: vec![test_job_cost(&cc, ts), test_color_job_cost(&cc, ts)],
             ..MockRepo::default()
         };
         let svc = AccountingServiceImpl::new(repo);
@@ -508,10 +506,7 @@ mod tests {
         let ts = Utc.with_ymd_and_hms(2026, 3, 15, 10, 0, 0).unwrap();
 
         let repo = MockRepo {
-            job_costs: vec![
-                test_job_cost(&cc1, ts),
-                test_job_cost(&cc2, ts),
-            ],
+            job_costs: vec![test_job_cost(&cc1, ts), test_job_cost(&cc2, ts)],
             ..MockRepo::default()
         };
         let svc = AccountingServiceImpl::new(repo);

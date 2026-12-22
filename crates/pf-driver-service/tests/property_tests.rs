@@ -10,9 +10,7 @@
 
 use proptest::prelude::*;
 
-use pf_driver_service::ipp_parser::{
-    parse_ipp_request, AttributeGroupTag, IppOperation, ValueTag,
-};
+use pf_driver_service::ipp_parser::{AttributeGroupTag, IppOperation, ValueTag, parse_ipp_request};
 
 proptest! {
     /// Arbitrary bytes fed to `parse_ipp_request()` must never panic.

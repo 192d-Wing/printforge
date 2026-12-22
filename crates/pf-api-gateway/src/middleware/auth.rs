@@ -17,8 +17,8 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use jsonwebtoken::DecodingKey;
-use pf_common::identity::{Identity, Role};
 use pf_auth::middleware::HasJwtConfig;
+use pf_common::identity::{Identity, Role};
 use serde::Serialize;
 
 pub use pf_auth::middleware::{AuthRejection, RequireAuth};

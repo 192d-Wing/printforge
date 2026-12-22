@@ -79,37 +79,37 @@ pub fn sync_attributes(
         return Ok(user);
     }
 
-    if changes.contains(ChangedAttribute::DisplayName) {
-        if let Some(ref name) = claims.display_name {
-            info!(
-                old = %user.display_name,
-                new = %name,
-                "display name changed"
-            );
-            user.display_name.clone_from(name);
-        }
+    if changes.contains(ChangedAttribute::DisplayName)
+        && let Some(ref name) = claims.display_name
+    {
+        info!(
+            old = %user.display_name,
+            new = %name,
+            "display name changed"
+        );
+        user.display_name.clone_from(name);
     }
 
-    if changes.contains(ChangedAttribute::Organization) {
-        if let Some(ref org) = claims.organization {
-            info!(
-                old = %user.organization,
-                new = %org,
-                "organization changed"
-            );
-            user.organization.clone_from(org);
-        }
+    if changes.contains(ChangedAttribute::Organization)
+        && let Some(ref org) = claims.organization
+    {
+        info!(
+            old = %user.organization,
+            new = %org,
+            "organization changed"
+        );
+        user.organization.clone_from(org);
     }
 
-    if changes.contains(ChangedAttribute::SiteId) {
-        if let Some(ref site) = claims.site_id {
-            info!(
-                old = %user.site_id,
-                new = %site,
-                "site_id changed"
-            );
-            user.site_id.clone_from(site);
-        }
+    if changes.contains(ChangedAttribute::SiteId)
+        && let Some(ref site) = claims.site_id
+    {
+        info!(
+            old = %user.site_id,
+            new = %site,
+            "site_id changed"
+        );
+        user.site_id.clone_from(site);
     }
 
     if changes.contains(ChangedAttribute::Roles) {
@@ -145,24 +145,24 @@ fn detect_changes(
     let mut changed = Vec::new();
 
     // Display name.
-    if let Some(ref name) = claims.display_name {
-        if *name != user.display_name {
-            changed.push(ChangedAttribute::DisplayName);
-        }
+    if let Some(ref name) = claims.display_name
+        && *name != user.display_name
+    {
+        changed.push(ChangedAttribute::DisplayName);
     }
 
     // Organization.
-    if let Some(ref org) = claims.organization {
-        if *org != user.organization {
-            changed.push(ChangedAttribute::Organization);
-        }
+    if let Some(ref org) = claims.organization
+        && *org != user.organization
+    {
+        changed.push(ChangedAttribute::Organization);
     }
 
     // Site / installation attribution.
-    if let Some(ref site) = claims.site_id {
-        if *site != user.site_id {
-            changed.push(ChangedAttribute::SiteId);
-        }
+    if let Some(ref site) = claims.site_id
+        && *site != user.site_id
+    {
+        changed.push(ChangedAttribute::SiteId);
     }
 
     // Roles (re-evaluate from current group claims).
@@ -181,10 +181,10 @@ fn detect_changes(
         let existing_codes: Vec<&str> = user.cost_centers.iter().map(|c| c.code.as_str()).collect();
         if !existing_codes.contains(&cc.code.as_str()) {
             changed.push(ChangedAttribute::CostCenters);
-        } else if let Some(existing) = user.cost_centers.iter().find(|c| c.code == cc.code) {
-            if existing.name != cc.name {
-                changed.push(ChangedAttribute::CostCenters);
-            }
+        } else if let Some(existing) = user.cost_centers.iter().find(|c| c.code == cc.code)
+            && existing.name != cc.name
+        {
+            changed.push(ChangedAttribute::CostCenters);
         }
     }
 

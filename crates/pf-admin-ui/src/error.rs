@@ -82,9 +82,7 @@ pub enum AdminUiError {
 impl IntoResponse for AdminUiError {
     fn into_response(self) -> Response {
         let (status, message) = match &self {
-            Self::AccessDenied | Self::ScopeViolation => {
-                (StatusCode::FORBIDDEN, self.to_string())
-            }
+            Self::AccessDenied | Self::ScopeViolation => (StatusCode::FORBIDDEN, self.to_string()),
             Self::NotFound { .. } => (StatusCode::NOT_FOUND, self.to_string()),
             Self::ServiceUnavailable { service } => {
                 tracing::warn!(service = %service, "admin-ui service handle not configured");
@@ -96,19 +94,31 @@ impl IntoResponse for AdminUiError {
             Self::Validation(_) => (StatusCode::BAD_REQUEST, self.to_string()),
             Self::Internal { source } => {
                 tracing::error!(error = %source, "internal admin UI error");
-                (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_string())
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal error".to_string(),
+                )
             }
             Self::Serialization(err) => {
                 tracing::error!(error = %err, "serialization error");
-                (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_string())
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal error".to_string(),
+                )
             }
             Self::ReportGeneration { reason } => {
                 tracing::error!(reason = %reason, "report generation failed");
-                (StatusCode::INTERNAL_SERVER_ERROR, "report generation failed".to_string())
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "report generation failed".to_string(),
+                )
             }
             Self::PolicyUpdate { reason } => {
                 tracing::error!(reason = %reason, "policy update failed");
-                (StatusCode::INTERNAL_SERVER_ERROR, "policy update failed".to_string())
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "policy update failed".to_string(),
+                )
             }
         };
 

@@ -21,7 +21,7 @@ use std::time::Instant;
 
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{header, HeaderMap, HeaderValue, Request, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Request, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
@@ -57,8 +57,7 @@ pub async fn rate_limit_mw(
     match limiters.per_ip.check_ip(ip) {
         RateLimitResult::Allowed => next.run(req).await,
         RateLimitResult::Limited { retry_after_secs } => {
-            let mut response =
-                (StatusCode::TOO_MANY_REQUESTS, "rate limited").into_response();
+            let mut response = (StatusCode::TOO_MANY_REQUESTS, "rate limited").into_response();
             if let Ok(hv) = HeaderValue::from_str(&retry_after_secs.to_string()) {
                 response.headers_mut().insert(header::RETRY_AFTER, hv);
             }

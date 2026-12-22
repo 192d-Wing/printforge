@@ -284,19 +284,14 @@ mod tests {
 
     #[test]
     fn hp_part_number_mapping_for_known_model() {
-        let part = HpSupplyClient::map_part_number(
-            "HP LaserJet Pro M404",
-            &ConsumableKind::TonerBlack,
-        );
+        let part =
+            HpSupplyClient::map_part_number("HP LaserJet Pro M404", &ConsumableKind::TonerBlack);
         assert_eq!(part, Some("CF258X"));
     }
 
     #[test]
     fn hp_part_number_mapping_returns_none_for_unknown() {
-        let part = HpSupplyClient::map_part_number(
-            "Unknown Printer",
-            &ConsumableKind::TonerBlack,
-        );
+        let part = HpSupplyClient::map_part_number("Unknown Printer", &ConsumableKind::TonerBlack);
         assert!(part.is_none());
     }
 

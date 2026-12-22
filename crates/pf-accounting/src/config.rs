@@ -150,11 +150,10 @@ impl AccountingConfig {
         }
 
         if let Ok(val) = std::env::var("PF_ACC_DUPLEX_DISCOUNT_PCT") {
-            cfg.default_cost_table.duplex_discount_pct =
-                val.parse().map_err(|e| ConfigError {
-                    var: "PF_ACC_DUPLEX_DISCOUNT_PCT".to_string(),
-                    message: format!("{e}"),
-                })?;
+            cfg.default_cost_table.duplex_discount_pct = val.parse().map_err(|e| ConfigError {
+                var: "PF_ACC_DUPLEX_DISCOUNT_PCT".to_string(),
+                message: format!("{e}"),
+            })?;
         }
 
         if let Ok(val) = std::env::var("PF_ACC_MONTHLY_PAGE_QUOTA") {
@@ -225,7 +224,10 @@ mod tests {
             cfg.default_cost_table.color_surcharge_cents,
             default_cfg.default_cost_table.color_surcharge_cents
         );
-        assert_eq!(cfg.default_monthly_page_quota, default_cfg.default_monthly_page_quota);
+        assert_eq!(
+            cfg.default_monthly_page_quota,
+            default_cfg.default_monthly_page_quota
+        );
         assert_eq!(cfg.retention_years, default_cfg.retention_years);
     }
 

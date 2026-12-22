@@ -322,8 +322,7 @@ impl AccountingRepository for PgAccountingRepository {
             return Ok(std::collections::HashMap::new());
         }
 
-        let edipi_strs: Vec<String> =
-            edipis.iter().map(|e| e.as_str().to_string()).collect();
+        let edipi_strs: Vec<String> = edipis.iter().map(|e| e.as_str().to_string()).collect();
 
         let rows = sqlx::query_as::<_, QuotaCounterRow>(
             "SELECT edipi, page_limit, pages_used, color_page_limit, color_pages_used, \

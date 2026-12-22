@@ -165,9 +165,10 @@ impl ReportRepository for PgReportRepository {
     }
 
     async fn get_by_id(&self, id: Uuid) -> Result<ReportRecord, ReportError> {
-        let row = sqlx::query_as::<_, ReportRow>(&format!(
+        // Audited: interpolates only constants, `$n` placeholders and integers.
+        let row = sqlx::query_as::<_, ReportRow>(sqlx::AssertSqlSafe(format!(
             "SELECT {SELECT_COLUMNS} FROM reports WHERE id = $1"
-        ))
+        )))
         .bind(id)
         .fetch_optional(&self.pool)
         .await
@@ -182,7 +183,8 @@ impl ReportRepository for PgReportRepository {
         // workers can run in parallel. The inner SELECT picks the oldest
         // Pending row; the UPDATE flips it to Generating and returns the
         // full row in a single round-trip.
-        let row = sqlx::query_as::<_, ReportRow>(&format!(
+        // Audited: interpolates only constants, `$n` placeholders and integers.
+        let row = sqlx::query_as::<_, ReportRow>(sqlx::AssertSqlSafe(format!(
             "WITH claimed AS (\
                 SELECT id FROM reports \
                 WHERE state = 'Pending' \
@@ -193,7 +195,7 @@ impl ReportRepository for PgReportRepository {
              UPDATE reports SET state = 'Generating' \
              FROM claimed WHERE reports.id = claimed.id \
              RETURNING {SELECT_COLUMNS}"
-        ))
+        )))
         .fetch_optional(&self.pool)
         .await
         .map_err(ReportError::Repository)?;

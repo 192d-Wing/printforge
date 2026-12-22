@@ -139,10 +139,7 @@ fn to_fleet_printer_summary(s: PrinterSummary) -> FleetPrinterSummary {
         format!("Bldg {} Rm {}", s.location.building, s.location.room)
     };
 
-    let location = format!(
-        "Building {}, Room {}",
-        s.location.building, s.location.room
-    );
+    let location = format!("Building {}, Room {}", s.location.building, s.location.room);
 
     let health_score = s.health_score.map_or(0.0, |h| f64::from(h) / 100.0);
 

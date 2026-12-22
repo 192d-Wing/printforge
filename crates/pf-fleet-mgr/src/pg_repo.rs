@@ -274,7 +274,8 @@ impl PrinterRepository for PgPrinterRepository {
             set_clauses.join(", ")
         );
 
-        let mut query = sqlx::query(&sql).bind(id.as_str());
+        // Audited: interpolates only constants, `$n` placeholders and integers.
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id.as_str());
 
         if let Some(ip) = update.ip_address {
             query = query.bind(ip.to_string());
@@ -373,7 +374,8 @@ impl PrinterRepository for PgPrinterRepository {
              ORDER BY id LIMIT {limit} OFFSET {offset}"
         );
 
-        let mut db_query = sqlx::query_as::<_, PrinterRow>(&sql);
+        // Audited: interpolates only constants, `$n` placeholders and integers.
+        let mut db_query = sqlx::query_as::<_, PrinterRow>(sqlx::AssertSqlSafe(sql));
 
         if let Some(ref installation) = query.installation {
             db_query = db_query.bind(installation);

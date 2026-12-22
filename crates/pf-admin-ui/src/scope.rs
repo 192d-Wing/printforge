@@ -113,10 +113,7 @@ pub fn require_site_access(scope: &DataScope, site: &SiteId) -> Result<(), Admin
 /// caller's scope OR unattributed and the caller is not Global.
 ///
 /// **NIST 800-53 Rev 5:** AC-3 — Access Enforcement
-pub fn require_target_site_access(
-    scope: &DataScope,
-    site_id: &str,
-) -> Result<(), AdminUiError> {
+pub fn require_target_site_access(scope: &DataScope, site_id: &str) -> Result<(), AdminUiError> {
     match scope {
         DataScope::Global => Ok(()),
         DataScope::Sites(allowed) => {
@@ -285,7 +282,10 @@ mod tests {
     fn nist_ac3_scope_to_installations_passes_site_names() {
         let scope = DataScope::Sites(vec![site("langley"), site("ramstein")]);
         let installations = scope_to_installations(&scope);
-        assert_eq!(installations, vec!["langley".to_string(), "ramstein".to_string()]);
+        assert_eq!(
+            installations,
+            vec!["langley".to_string(), "ramstein".to_string()]
+        );
     }
 
     #[test]
@@ -377,8 +377,10 @@ mod tests {
             Role::FleetAdmin,
             Role::SiteAdmin(site("langley")),
         ] {
-            assert!(require_can_grant_role(&caller, &target).is_ok(),
-                "FleetAdmin should be able to grant {target:?}");
+            assert!(
+                require_can_grant_role(&caller, &target).is_ok(),
+                "FleetAdmin should be able to grant {target:?}"
+            );
         }
     }
 
@@ -402,21 +404,14 @@ mod tests {
     #[test]
     fn nist_ac6_site_admin_cannot_grant_cross_site_site_admin() {
         let caller = vec![Role::SiteAdmin(site("langley"))];
-        let result = require_can_grant_role(
-            &caller,
-            &Role::SiteAdmin(site("ramstein")),
-        );
+        let result = require_can_grant_role(&caller, &Role::SiteAdmin(site("ramstein")));
         assert!(matches!(result, Err(AdminUiError::AccessDenied)));
     }
 
     #[test]
     fn nist_ac6_site_admin_can_grant_own_site_site_admin() {
         let caller = vec![Role::SiteAdmin(site("langley"))];
-        assert!(require_can_grant_role(
-            &caller,
-            &Role::SiteAdmin(site("langley")),
-        )
-        .is_ok());
+        assert!(require_can_grant_role(&caller, &Role::SiteAdmin(site("langley")),).is_ok());
     }
 
     #[test]
@@ -437,8 +432,10 @@ mod tests {
             Role::SiteAdmin(site("langley")),
         ] {
             let result = require_can_grant_role(&caller, &target);
-            assert!(matches!(result, Err(AdminUiError::AccessDenied)),
-                "Auditor should not be able to grant {target:?}");
+            assert!(
+                matches!(result, Err(AdminUiError::AccessDenied)),
+                "Auditor should not be able to grant {target:?}"
+            );
         }
     }
 

@@ -150,7 +150,7 @@ mod tests {
     fn test_config() -> PinConfig {
         PinConfig {
             max_attempts: 3,
-            lockout_duration: Duration::from_secs(30 * 60),
+            lockout_duration: Duration::from_mins(30),
         }
     }
 

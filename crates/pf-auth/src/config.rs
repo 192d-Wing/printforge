@@ -114,7 +114,7 @@ fn default_true() -> bool {
 }
 
 fn default_ocsp_ttl() -> Duration {
-    Duration::from_secs(4 * 60 * 60) // 4 hours
+    Duration::from_hours(4) // 4 hours
 }
 
 fn default_ocsp_cache_size() -> usize {
@@ -122,7 +122,7 @@ fn default_ocsp_cache_size() -> usize {
 }
 
 fn default_crl_refresh() -> Duration {
-    Duration::from_secs(24 * 60 * 60) // 24 hours
+    Duration::from_hours(24) // 24 hours
 }
 
 impl Default for CertificateConfig {
@@ -170,11 +170,11 @@ fn default_jwt_audience() -> String {
 }
 
 fn default_session_ttl() -> Duration {
-    Duration::from_secs(60 * 60) // 1 hour
+    Duration::from_hours(1) // 1 hour
 }
 
 fn default_printer_ttl() -> Duration {
-    Duration::from_secs(15 * 60) // 15 minutes
+    Duration::from_mins(15) // 15 minutes
 }
 
 impl Default for JwtConfig {
@@ -207,7 +207,7 @@ fn default_max_attempts() -> u32 {
 }
 
 fn default_lockout_duration() -> Duration {
-    Duration::from_secs(30 * 60) // 30 minutes
+    Duration::from_mins(30) // 30 minutes
 }
 
 impl Default for PinConfig {
@@ -389,22 +389,22 @@ mod tests {
         let cfg = CertificateConfig::default();
         assert!(cfg.ocsp_enabled);
         assert!(cfg.crl_fallback_enabled);
-        assert_eq!(cfg.ocsp_cache_ttl, Duration::from_secs(4 * 3600));
+        assert_eq!(cfg.ocsp_cache_ttl, Duration::from_hours(4));
         assert_eq!(cfg.ocsp_cache_size, 10_000);
     }
 
     #[test]
     fn default_jwt_config_has_short_lifetimes() {
         let cfg = JwtConfig::default();
-        assert_eq!(cfg.session_ttl, Duration::from_secs(3600));
-        assert_eq!(cfg.printer_ttl, Duration::from_secs(900));
+        assert_eq!(cfg.session_ttl, Duration::from_hours(1));
+        assert_eq!(cfg.printer_ttl, Duration::from_mins(15));
     }
 
     #[test]
     fn nist_ac7_default_pin_config() {
         let cfg = PinConfig::default();
         assert_eq!(cfg.max_attempts, 3);
-        assert_eq!(cfg.lockout_duration, Duration::from_secs(30 * 60));
+        assert_eq!(cfg.lockout_duration, Duration::from_mins(30));
     }
 
     #[test]
@@ -420,7 +420,10 @@ mod tests {
 
         assert!(cfg.oidc.is_none());
         assert!(cfg.saml.is_none());
-        assert_eq!(cfg.certificate.trust_store_path, default_cert.trust_store_path);
+        assert_eq!(
+            cfg.certificate.trust_store_path,
+            default_cert.trust_store_path
+        );
         assert_eq!(cfg.certificate.ocsp_cache_ttl, default_cert.ocsp_cache_ttl);
         assert_eq!(cfg.jwt.issuer, default_jwt.issuer);
         assert_eq!(cfg.jwt.audience, default_jwt.audience);

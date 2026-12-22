@@ -189,8 +189,10 @@ impl AlertRepository for PgAlertRepository {
         );
         let count_sql = format!("SELECT COUNT(*)::bigint FROM alerts {where_sql}");
 
-        let mut page_q = sqlx::query_as::<_, AlertRow>(&select_sql);
-        let mut count_q = sqlx::query_scalar::<_, i64>(&count_sql);
+        // Audited: interpolates only constants, `$n` placeholders and integers.
+        let mut page_q = sqlx::query_as::<_, AlertRow>(sqlx::AssertSqlSafe(select_sql));
+        // Audited: interpolates only constants, `$n` placeholders and integers.
+        let mut count_q = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql));
         if let Some(ref s) = state_str {
             page_q = page_q.bind(s);
             count_q = count_q.bind(s);
@@ -218,9 +220,10 @@ impl AlertRepository for PgAlertRepository {
     }
 
     async fn get_by_id(&self, id: Uuid) -> Result<StoredAlert, FleetError> {
-        let row = sqlx::query_as::<_, AlertRow>(&format!(
+        // Audited: interpolates only constants, `$n` placeholders and integers.
+        let row = sqlx::query_as::<_, AlertRow>(sqlx::AssertSqlSafe(format!(
             "SELECT {SELECT_COLUMNS} FROM alerts WHERE id = $1"
-        ))
+        )))
         .bind(id)
         .fetch_optional(&self.pool)
         .await
@@ -230,11 +233,7 @@ impl AlertRepository for PgAlertRepository {
         row.try_into_stored()
     }
 
-    async fn acknowledge(
-        &self,
-        id: Uuid,
-        by_edipi: &str,
-    ) -> Result<StoredAlert, FleetError> {
+    async fn acknowledge(&self, id: Uuid, by_edipi: &str) -> Result<StoredAlert, FleetError> {
         let now = Utc::now();
         let rows_affected = sqlx::query(
             "UPDATE alerts SET state = 'Acknowledged', acknowledged_at = $1, \
@@ -260,10 +259,7 @@ impl AlertRepository for PgAlertRepository {
         self.get_by_id(id).await
     }
 
-    async fn sweep_resolved_before(
-        &self,
-        cutoff: DateTime<Utc>,
-    ) -> Result<u64, FleetError> {
+    async fn sweep_resolved_before(&self, cutoff: DateTime<Utc>) -> Result<u64, FleetError> {
         let result = sqlx::query(
             "DELETE FROM alerts WHERE state = 'Resolved' AND resolved_at IS NOT NULL \
              AND resolved_at < $1",
@@ -283,7 +279,11 @@ mod tests {
 
     #[test]
     fn severity_roundtrip() {
-        for s in [AlertSeverity::Info, AlertSeverity::Warning, AlertSeverity::Critical] {
+        for s in [
+            AlertSeverity::Info,
+            AlertSeverity::Warning,
+            AlertSeverity::Critical,
+        ] {
             let encoded = severity_to_str(s);
             assert_eq!(parse_severity(encoded).unwrap(), s);
         }
@@ -307,7 +307,11 @@ mod tests {
 
     #[test]
     fn state_roundtrip() {
-        for st in [AlertState::Active, AlertState::Acknowledged, AlertState::Resolved] {
+        for st in [
+            AlertState::Active,
+            AlertState::Acknowledged,
+            AlertState::Resolved,
+        ] {
             let encoded = state_to_str(st);
             assert_eq!(parse_state(encoded).unwrap(), st);
         }

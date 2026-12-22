@@ -227,7 +227,7 @@ mod tests {
     #[test]
     fn matches_filter_eq_username_no_match() {
         let user = test_user();
-        let f = parse_filter(r#"userName eq "9999999999""#).unwrap();
+        let f = parse_filter(r#"userName eq "0000000000""#).unwrap();
         assert!(!matches_filter(&user, &f));
     }
 
