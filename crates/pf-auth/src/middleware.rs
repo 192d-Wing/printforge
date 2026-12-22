@@ -17,7 +17,7 @@ use axum::extract::FromRequestParts;
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
-use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
+use jsonwebtoken::{DecodingKey, decode};
 use pf_common::identity::{Edipi, Identity, Role, SiteId};
 
 use crate::jwt::{PrintForgeClaims, TokenScope};
@@ -237,11 +237,7 @@ fn validate_and_extract(
     issuer: &str,
     audience: &str,
 ) -> Result<Identity, AuthRejection> {
-    let mut validation = Validation::new(Algorithm::EdDSA);
-    validation.set_issuer(&[issuer]);
-    validation.set_audience(&[audience]);
-    validation.validate_exp = true;
-    validation.validate_nbf = true;
+    let validation = crate::jwt::strict_validation(issuer, audience);
 
     let token_data = decode::<PrintForgeClaims>(token, decoding_key, &validation).map_err(|e| {
         tracing::warn!(error = %e, "JWT validation failed");
@@ -439,5 +435,42 @@ mod tests {
             .into_parts()
             .0;
         assert_eq!(extract_bearer_token(&parts), Some("eyJ0eXAiOi.test.token"));
+    }
+
+    #[test]
+    fn nist_ia5_middleware_rejects_missing_or_malformed_claims() {
+        // NIST 800-53 Rev 5: IA-5 — Authenticator Management
+        // Evidence: the request extractor refuses tokens whose validity
+        // period, issuer or audience is absent or of the wrong type.
+        use crate::jwt::tests::{bad_claim_sets, sign_claims, test_key_pair, valid_claims};
+
+        let kp = test_key_pair();
+        let key = DecodingKey::from_ed_pem(kp.public_pem()).unwrap();
+        let config = crate::config::JwtConfig::default();
+        let check =
+            |token: &str| validate_and_extract(token, &key, &config.issuer, &config.audience);
+
+        assert!(check(&sign_claims(&kp, &valid_claims())).is_ok());
+        for (name, claims) in bad_claim_sets() {
+            let result = check(&sign_claims(&kp, &claims));
+            assert!(matches!(result, Err(AuthRejection::InvalidToken)), "{name}");
+        }
+
+        // Well-typed values that only the validation rules can refuse.
+        let now = chrono::Utc::now().timestamp();
+        for (claim, value) in [
+            ("exp", serde_json::json!(now - 300)),
+            ("nbf", serde_json::json!(now + 300)),
+            ("iss", serde_json::json!("someone-else")),
+            ("aud", serde_json::json!("another-service")),
+        ] {
+            let mut claims = valid_claims();
+            claims[claim] = value;
+            let result = check(&sign_claims(&kp, &claims));
+            assert!(
+                matches!(result, Err(AuthRejection::InvalidToken)),
+                "{claim}"
+            );
+        }
     }
 }
