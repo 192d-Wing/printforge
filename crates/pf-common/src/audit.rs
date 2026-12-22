@@ -36,6 +36,9 @@ pub struct AuditEvent {
     pub outcome: Outcome,
     pub source_ip: IpAddr,
     pub nist_control: Option<String>,
+    /// Facts specific to the event, such as the roles a change replaced.
+    #[serde(default)]
+    pub payload: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Whether the audited operation succeeded or failed.

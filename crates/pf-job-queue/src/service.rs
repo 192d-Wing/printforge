@@ -144,7 +144,8 @@ pub trait JobService: Send + Sync {
     /// List jobs belonging to the caller.
     ///
     /// **NIST 800-53 Rev 5:** AC-3 — Access Enforcement
-    /// Returns only jobs owned by the caller's EDIPI.
+    /// Returns a page of jobs owned by the caller's EDIPI, newest first, and
+    /// the total number that match.
     ///
     /// # Errors
     ///
@@ -152,7 +153,10 @@ pub trait JobService: Send + Sync {
     fn list_jobs(
         &self,
         caller: Identity,
-    ) -> Pin<Box<dyn Future<Output = Result<Vec<JobSummary>, JobQueueError>> + Send + '_>>;
+        status: Option<JobStatus>,
+        limit: u32,
+        offset: u32,
+    ) -> Pin<Box<dyn Future<Output = Result<(Vec<JobSummary>, u64), JobQueueError>> + Send + '_>>;
 
     /// Retrieve full job metadata. The caller must own the job or be an admin.
     ///

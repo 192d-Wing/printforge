@@ -14,7 +14,7 @@ use uuid::Uuid;
 use pf_common::fleet::{PrinterId, PrinterModel, PrinterStatus, SupplyLevel};
 
 use crate::error::ApiError;
-use crate::middleware::auth::RequireAuth;
+use crate::middleware::auth::{RequireAuth, is_fleet_admin};
 use crate::server::AppState;
 
 // ---------------------------------------------------------------------------
@@ -71,10 +71,11 @@ pub struct PrinterDetailResponse {
     pub site: String,
     /// Human-readable location description.
     pub location: String,
-    /// IP address of the printer.
-    pub ip_address: String,
-    /// Current supply levels.
-    pub supplies: SupplyLevel,
+    /// IP address of the printer. Present only for fleet admins.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ip_address: Option<String>,
+    /// Last known supply levels, if the printer has reported any.
+    pub supplies: Option<SupplyLevel>,
 }
 
 /// Printer status and supply level response.
@@ -84,8 +85,8 @@ pub struct PrinterStatusResponse {
     pub id: PrinterId,
     /// Current operational status.
     pub status: PrinterStatus,
-    /// Current supply levels.
-    pub supplies: SupplyLevel,
+    /// Last known supply levels, if the printer has reported any.
+    pub supplies: Option<SupplyLevel>,
     /// Number of jobs currently queued at this printer.
     pub queued_jobs: u32,
 }
@@ -107,6 +108,9 @@ pub fn router() -> Router<AppState> {
 // ---------------------------------------------------------------------------
 // Handlers
 // ---------------------------------------------------------------------------
+
+/// Most printers returned by one request.
+const MAX_PAGE_SIZE: u32 = 200;
 
 /// List printers with optional status and site filters.
 ///
@@ -131,7 +135,7 @@ async fn list_printers(
         ..Default::default()
     };
 
-    let limit = params.limit.unwrap_or(50);
+    let limit = params.limit.unwrap_or(50).min(MAX_PAGE_SIZE);
     let offset = params.offset.unwrap_or(0);
 
     let (summaries, total) = svc
@@ -162,7 +166,7 @@ async fn list_printers(
 /// Returns `ApiError::not_found` if the printer does not exist.
 async fn get_printer(
     State(state): State<AppState>,
-    RequireAuth(_identity): RequireAuth,
+    RequireAuth(identity): RequireAuth,
     Path(id): Path<String>,
 ) -> Result<Json<PrinterDetailResponse>, ApiError> {
     let printer_id = PrinterId::new(&id)
@@ -187,8 +191,8 @@ async fn get_printer(
             "{}, Room {}",
             detail.location.building, detail.location.room
         ),
-        ip_address: detail.ip_address.to_string(),
-        supplies: detail.supply_levels.unwrap_or_else(stub_supply_levels),
+        ip_address: is_fleet_admin(&identity).then(|| detail.ip_address.to_string()),
+        supplies: detail.supply_levels,
     }))
 }
 
@@ -223,20 +227,9 @@ async fn get_printer_status(
     Ok(Json(PrinterStatusResponse {
         id: status_info.id,
         status: status_info.status,
-        supplies: status_info.supply_levels.unwrap_or_else(stub_supply_levels),
+        supplies: status_info.supply_levels,
         queued_jobs: 0,
     }))
-}
-
-/// Placeholder supply levels for stub responses.
-fn stub_supply_levels() -> SupplyLevel {
-    SupplyLevel {
-        toner_k: 75,
-        toner_c: 80,
-        toner_m: 65,
-        toner_y: 90,
-        paper: 50,
-    }
 }
 
 #[cfg(test)]

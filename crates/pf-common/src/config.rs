@@ -5,6 +5,7 @@
 
 use std::env;
 use std::path::PathBuf;
+use std::str::FromStr;
 
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,54 @@ pub struct TlsConfig {
     pub require_client_cert: bool,
 }
 
+/// How the connection to `PostgreSQL` is protected.
+///
+/// Only `VerifyCa` and `VerifyFull` authenticate the server.
+///
+/// **NIST 800-53 Rev 5:** SC-8 — Transmission Confidentiality
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum DbSslMode {
+    /// Never use TLS.
+    Disable,
+    /// Use TLS when the server offers it, without checking its certificate.
+    Prefer,
+    /// Require TLS, without checking the server certificate.
+    Require,
+    /// Require TLS and a certificate issued by a trusted CA.
+    VerifyCa,
+    /// Require TLS, a trusted certificate and a matching host name.
+    #[default]
+    VerifyFull,
+}
+
+impl DbSslMode {
+    /// Whether this mode authenticates the server.
+    #[must_use]
+    pub fn verifies_server(self) -> bool {
+        matches!(self, Self::VerifyCa | Self::VerifyFull)
+    }
+}
+
+impl FromStr for DbSslMode {
+    type Err = CommonError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "disable" => Ok(Self::Disable),
+            "prefer" => Ok(Self::Prefer),
+            "require" => Ok(Self::Require),
+            "verify-ca" => Ok(Self::VerifyCa),
+            "verify-full" => Ok(Self::VerifyFull),
+            other => Err(CommonError::Config {
+                message: format!(
+                    "invalid PF_DB_SSL_MODE '{other}': expected disable, prefer, require, \
+                     verify-ca or verify-full"
+                ),
+            }),
+        }
+    }
+}
+
 /// Database connection configuration (`PostgreSQL`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DatabaseConfig {
@@ -36,8 +85,13 @@ pub struct DatabaseConfig {
     pub password: Option<SecretString>,
     /// Maximum connections in the pool.
     pub max_connections: u32,
-    /// Optional TLS config for the database connection.
-    pub tls: Option<TlsConfig>,
+    /// How the connection is protected.
+    #[serde(default)]
+    pub ssl_mode: DbSslMode,
+    /// CA bundle used to verify the server in the `Verify*` modes. The
+    /// public web roots are used when this is absent.
+    #[serde(default)]
+    pub ca_bundle_path: Option<PathBuf>,
 }
 
 impl Default for DatabaseConfig {
@@ -49,7 +103,8 @@ impl Default for DatabaseConfig {
             username: "printforge".to_string(),
             password: None,
             max_connections: 10,
-            tls: None,
+            ssl_mode: DbSslMode::default(),
+            ca_bundle_path: None,
         }
     }
 }
@@ -65,6 +120,8 @@ impl DatabaseConfig {
     /// | `PF_DB_USER` | no | `printforge` |
     /// | `PF_DB_PASSWORD` | no | *(none)* |
     /// | `PF_DB_MAX_CONNECTIONS` | no | `10` |
+    /// | `PF_DB_SSL_MODE` | no | `verify-full` |
+    /// | `PF_DB_CA_BUNDLE` | no | *(none)* |
     ///
     /// Calls [`dotenvy::dotenv`] first so `.env` files are loaded automatically.
     pub fn from_env() -> Result<Self, CommonError> {
@@ -91,6 +148,13 @@ impl DatabaseConfig {
                 message: format!("invalid PF_DB_MAX_CONNECTIONS: {e}"),
             })?;
 
+        let ssl_mode = match env::var("PF_DB_SSL_MODE") {
+            Ok(v) => v.parse()?,
+            Err(_) => DbSslMode::default(),
+        };
+
+        let ca_bundle_path = env::var("PF_DB_CA_BUNDLE").ok().map(PathBuf::from);
+
         Ok(Self {
             host,
             port,
@@ -98,7 +162,8 @@ impl DatabaseConfig {
             username,
             password,
             max_connections,
-            tls: None,
+            ssl_mode,
+            ca_bundle_path,
         })
     }
 }
@@ -188,6 +253,18 @@ mod tests {
     fn nats_config_from_env_uses_defaults_when_vars_unset() {
         let cfg = NatsConfig::from_env().expect("from_env should succeed with defaults");
         assert_eq!(cfg.urls, NatsConfig::default().urls);
+    }
+
+    #[test]
+    fn ssl_mode_parses_known_values_and_rejects_others() {
+        assert_eq!(
+            "verify-full".parse::<DbSslMode>().unwrap(),
+            DbSslMode::VerifyFull
+        );
+        assert!("VERIFY_FULL".parse::<DbSslMode>().is_err());
+        assert!("".parse::<DbSslMode>().is_err());
+        assert!(DbSslMode::VerifyCa.verifies_server());
+        assert!(!DbSslMode::Require.verifies_server());
     }
 
     #[test]

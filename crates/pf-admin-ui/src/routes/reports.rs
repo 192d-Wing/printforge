@@ -25,7 +25,7 @@ use crate::error::AdminUiError;
 use crate::reports::{
     ReportFormat as WireFormat, ReportKind as WireKind, ReportMetadata, ReportRequest,
 };
-use crate::scope::{derive_scope, require_site_filter};
+use crate::scope::{derive_scope, require_site_filter, require_target_site_access};
 use crate::state::AdminState;
 
 /// Build the `/reports` router.
@@ -73,6 +73,14 @@ async fn generate_report(
     // site_id to request fleet-wide reports.
     require_site_filter(&scope, request.site_id.as_ref())?;
 
+    // AC-3: job costs cannot be filtered by site yet, so a site's chargeback
+    // report would contain every site's costs.
+    if matches!(request.kind, WireKind::Chargeback) && request.site_id.is_some() {
+        return Err(AdminUiError::InvalidRequest {
+            message: "chargeback reports are only available for the whole fleet",
+        });
+    }
+
     let record = reports_svc
         .enqueue(NewReport {
             kind: map_kind(request.kind),
@@ -88,7 +96,7 @@ async fn generate_report(
     tracing::info!(
         report_id = %record.id,
         kind = ?record.kind,
-        requested_by = %record.requested_by,
+        requested_by = %identity.edipi,
         "report generation enqueued"
     );
 
@@ -111,7 +119,7 @@ async fn get_report(
     RequireAuth(identity): RequireAuth,
     Path(id_str): Path<String>,
 ) -> Result<Json<ReportMetadata>, AdminUiError> {
-    let _scope = derive_scope(&identity.roles)?;
+    let scope = derive_scope(&identity.roles)?;
     let reports_svc = state
         .reports
         .as_ref()
@@ -122,6 +130,8 @@ async fn get_report(
     })?;
 
     let record = reports_svc.get(id).await.map_err(map_report_error)?;
+    // A report without a site covers the whole fleet.
+    require_target_site_access(&scope, &record.site_id)?;
     Ok(Json(to_report_metadata(&record)))
 }
 

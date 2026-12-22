@@ -10,6 +10,7 @@
 //! persisting.
 
 use pf_common::audit::AuditEvent;
+use serde_json::Value;
 use tracing::{error, info};
 
 use crate::error::AuditError;
@@ -70,6 +71,20 @@ impl<W: AuditWriter> AuditCollector<W> {
         }
     }
 
+    /// Validate and persist an event, reporting any failure to the caller.
+    ///
+    /// Use this before an operation that must not happen unrecorded.
+    ///
+    /// **NIST 800-53 Rev 5:** AU-5 — Response to Audit Logging Process Failures
+    ///
+    /// # Errors
+    ///
+    /// Returns `AuditError::Validation` if the event fails schema validation,
+    /// or the writer's error if it could not be stored.
+    pub async fn collect_required(&self, event: AuditEvent) -> Result<(), AuditError> {
+        self.writer.write(&prepare(event)?).await
+    }
+
     /// Collect a single audit event: validate, persist, and optionally export.
     ///
     /// **NIST 800-53 Rev 5:** AU-12 — Audit Record Generation
@@ -83,16 +98,7 @@ impl<W: AuditWriter> AuditCollector<W> {
     /// Returns `AuditError::Validation` if the event fails schema validation.
     /// Persistence errors are logged but not propagated.
     pub async fn collect(&self, event: AuditEvent) -> Result<(), AuditError> {
-        validate_event(&event)?;
-
-        // Enrich with NIST control if not already set
-        let event = if event.nist_control.is_none() {
-            let mut enriched = event;
-            enriched.nist_control = Some(primary_control_id(enriched.action).to_string());
-            enriched
-        } else {
-            event
-        };
+        let event = prepare(event)?;
 
         // Persist — log errors but do not fail the caller
         if let Err(e) = self.writer.write(&event).await {
@@ -121,8 +127,84 @@ impl<W: AuditWriter> AuditCollector<W> {
     }
 }
 
+/// Largest event payload stored, in bytes of JSON. Records cannot be deleted by
+/// the application, so nothing a caller sends may grow them without limit.
+const MAX_PAYLOAD: usize = 16 * 1024;
+
+/// Longest single value kept when a payload is over the limit.
+const MAX_KEPT_VALUE: usize = 256;
+
+/// Makes a payload storable, so that no value a caller controls can keep the
+/// event itself from being recorded.
+///
+/// `PostgreSQL` rejects the NUL character in JSON; it is replaced. In a payload
+/// over the limit, long values are replaced by a marker.
+///
+/// **NIST 800-53 Rev 5:** AU-4 — Audit Log Storage Capacity, AU-12
+fn sanitize(payload: &mut serde_json::Map<String, Value>) {
+    fn replace_nul(value: &mut Value) {
+        match value {
+            Value::String(s) if s.contains('\0') => *s = s.replace('\0', "\u{FFFD}"),
+            Value::Array(items) => items.iter_mut().for_each(replace_nul),
+            Value::Object(map) => {
+                *map = std::mem::take(map)
+                    .into_iter()
+                    .map(|(k, mut v)| {
+                        replace_nul(&mut v);
+                        (k.replace('\0', "\u{FFFD}"), v)
+                    })
+                    .collect();
+            }
+            _ => {}
+        }
+    }
+    let mut value = Value::Object(std::mem::take(payload));
+    replace_nul(&mut value);
+    let oversized = value.to_string().len() > MAX_PAYLOAD;
+    if let Value::Object(map) = value {
+        *payload = map;
+    }
+    if oversized {
+        for value in payload.values_mut() {
+            if value.to_string().len() > MAX_KEPT_VALUE {
+                *value = "<omitted: too large>".into();
+            }
+        }
+    }
+}
+
+/// Validates an event, makes its payload storable and fills in its NIST control
+/// when it has none.
+fn prepare(mut event: AuditEvent) -> Result<AuditEvent, AuditError> {
+    validate_event(&event)?;
+    sanitize(&mut event.payload);
+    if event.nist_control.is_none() {
+        event.nist_control = Some(primary_control_id(event.action).to_string());
+    }
+    Ok(event)
+}
+
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
+    #[test]
+    fn nist_au12_payload_cannot_prevent_storage() {
+        // NIST 800-53 Rev 5: AU-12 — Audit Record Generation
+        // Evidence: NUL and oversized values are replaced; the rest is kept.
+        let mut payload = json!({ "a": ["x\0y", { "k\0": "\0" }], "status": 200 })
+            .as_object()
+            .unwrap()
+            .clone();
+        sanitize(&mut payload);
+        assert!(!json!(payload).to_string().contains("\\u0000"));
+
+        payload.insert("big".into(), "z".repeat(MAX_PAYLOAD).into());
+        sanitize(&mut payload);
+        assert_eq!(payload["big"], "<omitted: too large>");
+        assert_eq!(payload["status"], 200);
+    }
+
     use std::net::{IpAddr, Ipv4Addr};
 
     use chrono::Utc;
@@ -143,6 +225,7 @@ mod tests {
             outcome: Outcome::Success,
             source_ip: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
             nist_control: None,
+            payload: serde_json::Map::default(),
         }
     }
 

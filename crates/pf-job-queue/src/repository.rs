@@ -41,7 +41,8 @@ pub trait JobRepository: Send + Sync {
         id: &JobId,
     ) -> impl std::future::Future<Output = Result<JobMetadata, JobQueueError>> + Send;
 
-    /// List all jobs owned by a specific user.
+    /// List a page of a user's jobs, newest first, optionally limited to one
+    /// status. Also returns how many jobs match in total.
     ///
     /// # Errors
     ///
@@ -49,7 +50,10 @@ pub trait JobRepository: Send + Sync {
     fn list_by_owner(
         &self,
         owner: &Edipi,
-    ) -> impl std::future::Future<Output = Result<Vec<JobMetadata>, JobQueueError>> + Send;
+        status: Option<JobStatus>,
+        limit: u32,
+        offset: u32,
+    ) -> impl std::future::Future<Output = Result<(Vec<JobMetadata>, u64), JobQueueError>> + Send;
 
     /// List all jobs in a given status.
     ///
@@ -74,13 +78,13 @@ pub trait JobRepository: Send + Sync {
         new_status: JobStatus,
     ) -> impl std::future::Future<Output = Result<(), JobQueueError>> + Send;
 
-    /// Atomically transition a job to `Waiting` (or `Releasing`) and set its
+    /// Atomically transition a job from `Held` to `Waiting` and set its
     /// `target_printer_id`. Called by the release path so the dispatch
     /// printer is persisted alongside the state change.
     ///
     /// # Errors
     ///
-    /// Returns `JobQueueError::NotFound` if the job does not exist.
+    /// Returns `JobQueueError::NotFound` if there is no such held job.
     /// Returns `JobQueueError::Repository` on persistence failure.
     fn release(
         &self,
@@ -98,7 +102,8 @@ pub trait JobRepository: Send + Sync {
         query: &RetentionQuery,
     ) -> impl std::future::Future<Output = Result<Vec<JobMetadata>, JobQueueError>> + Send;
 
-    /// Mark a batch of jobs as purged.
+    /// Mark a batch of jobs as purged and return how many changed. Jobs on
+    /// their way to a printer are left alone.
     ///
     /// # Errors
     ///

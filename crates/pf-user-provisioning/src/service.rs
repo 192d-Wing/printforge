@@ -60,16 +60,19 @@ pub trait UserService: Send + Sync {
     ///
     /// **NIST 800-53 Rev 5:** AC-2 — Account Management
     ///
-    /// The previous roles and new roles SHOULD be logged as an audit event by
-    /// the implementation.
+    /// `expected` is the role list the caller was authorized to replace. The
+    /// update applies only if the user still has exactly those roles, and it
+    /// touches no other field, so it cannot undo a concurrent suspension.
     ///
     /// # Errors
     ///
     /// Returns `ProvisioningError::UserNotFound` if the user does not exist.
+    /// Returns `ProvisioningError::Conflict` if the roles changed meanwhile.
     /// Returns `ProvisioningError::Repository` on persistence failure.
     fn update_roles(
         &self,
         edipi: &Edipi,
+        expected: &[Role],
         new_roles: Vec<Role>,
     ) -> Result<ProvisionedUser, ProvisioningError>;
 

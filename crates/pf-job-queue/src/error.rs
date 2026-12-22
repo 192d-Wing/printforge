@@ -67,6 +67,10 @@ pub enum JobQueueError {
     #[error("delivery failed")]
     Delivery(#[source] Box<dyn std::error::Error + Send + Sync>),
 
+    /// The user already has as many held jobs as allowed.
+    #[error("too many held jobs")]
+    TooManyHeldJobs,
+
     /// The job has already been purged and cannot be operated on.
     #[error("job has been purged")]
     AlreadyPurged,

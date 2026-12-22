@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::ApiError;
-use crate::middleware::auth::{RequireAuth, is_admin};
+use crate::middleware::auth::{RequireAuth, is_fleet_admin};
 use crate::server::AppState;
 
 // ---------------------------------------------------------------------------
@@ -81,7 +81,7 @@ pub struct ChargebackReportResponse {
 /// Build the `/accounting` router.
 ///
 /// - `GET /quota` — available to all authenticated users.
-/// - `GET /reports/chargeback` — admin only.
+/// - `GET /reports/chargeback` — fleet admin only; the report spans all sites.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/quota", get(get_quota))
@@ -122,19 +122,19 @@ async fn get_quota(
     }))
 }
 
-/// Generate a chargeback report (admin only).
+/// Generate a chargeback report (fleet admin only).
 ///
 /// **NIST 800-53 Rev 5:** AC-3 — Access Enforcement (admin required).
 ///
 /// # Errors
 ///
-/// Returns `ApiError::forbidden` if the caller is not an admin.
+/// Returns `ApiError::forbidden` if the caller is not a fleet admin.
 async fn get_chargeback_report(
     State(state): State<AppState>,
     RequireAuth(identity): RequireAuth,
     Query(params): Query<ChargebackQuery>,
 ) -> Result<Json<ChargebackReportResponse>, ApiError> {
-    if !is_admin(&identity) {
+    if !is_fleet_admin(&identity) {
         return Err(ApiError::forbidden(Uuid::now_v7()));
     }
 

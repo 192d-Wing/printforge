@@ -276,6 +276,39 @@ impl UserRepository for PgUserRepository {
         Ok(())
     }
 
+    fn update_roles(
+        &self,
+        edipi: &Edipi,
+        expected: &[Role],
+        new_roles: &[Role],
+    ) -> Result<bool, ProvisioningError> {
+        let to_json = |roles: &[Role]| {
+            serde_json::to_value(roles).map_err(|e| ProvisioningError::Repository {
+                detail: format!("failed to serialize roles: {e}"),
+            })
+        };
+        let expected = to_json(expected)?;
+        let new_roles = to_json(new_roles)?;
+
+        let result = tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(
+                sqlx::query(
+                    "UPDATE users SET roles_json = $1, updated_at = NOW() \
+                     WHERE edipi = $2 AND roles_json = $3",
+                )
+                .bind(&new_roles)
+                .bind(edipi.as_str())
+                .bind(&expected)
+                .execute(&self.pool),
+            )
+        })
+        .map_err(|e| ProvisioningError::Repository {
+            detail: format!("role update failed: {e}"),
+        })?;
+
+        Ok(result.rows_affected() > 0)
+    }
+
     fn update_status(&self, edipi: &Edipi, status: UserStatus) -> Result<(), ProvisioningError> {
         let pool = self.pool.clone();
         let edipi_str = edipi.as_str().to_string();

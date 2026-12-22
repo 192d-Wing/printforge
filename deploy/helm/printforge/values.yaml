@@ -18,10 +18,23 @@ global:
 # ---------------------------------------------------------------------------
 postgresql:
   enabled: true
+  # -- Database host. Defaults to the "<release>-postgresql" service.
+  host: ""
+  port: 5432
+  # -- Connection protection (NIST SC-8). "verify-full" authenticates the
+  # server; weaker modes do not.
+  tls:
+    mode: verify-full
+    # -- Existing secret with the database CA under the key "ca.crt". Public
+    # roots are used when empty.
+    caSecret: ""
   auth:
     database: printforge
-    username: printforge
-    # -- Reference to an existing secret with key "postgresql-password"
+    # -- A login that is a member of the printforge_app role. Do not use the
+    # owner of the tables: the owner can rewrite the audit trail (NIST AU-9).
+    username: printforge_gateway
+    # -- Required: an existing secret with key "postgresql-password". The chart
+    # does not create one, so that no deployment runs on a published password.
     existingSecret: ""
   primary:
     persistence:
@@ -93,8 +106,12 @@ apiGateway:
     enabled: true
     perIpRps: 100
     perIpBurst: 200
-    perUserRps: 50
-    perUserBurst: 100
+  # -- CIDRs of the proxies in front of the gateway, such as the ingress
+  # controller pods. X-Forwarded-For is ignored from any other peer. Leave
+  # empty only without a proxy; the chart refuses to render an ingress without
+  # it, because all clients would share a single rate limit and audit records
+  # would name the proxy.
+  trustedProxies: []
   # -- Request body limits
   maxBodySize: 1048576        # 1 MiB
   maxUploadSize: 52428800     # 50 MiB

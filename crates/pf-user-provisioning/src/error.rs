@@ -51,6 +51,10 @@ pub enum ProvisioningError {
         detail: String,
     },
 
+    /// The user changed after the caller read it; nothing was written.
+    #[error("user was changed by another request")]
+    Conflict,
+
     /// The user account is suspended and cannot be used.
     ///
     /// **NIST 800-53 Rev 5:** AC-2(3) — Disable Accounts

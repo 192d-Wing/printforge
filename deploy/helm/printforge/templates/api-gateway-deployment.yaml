@@ -39,13 +39,21 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "printforge.fullname" . }}-config
-          {{- with .Values.apiGateway.env }}
           env:
-            {{- range $key, $value := . }}
+            - name: PF_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "postgresql.auth.existingSecret must name a secret with the key postgresql-password (NIST IA-5)" .Values.postgresql.auth.existingSecret }}
+                  key: postgresql-password
+            - name: PF_GW_JWT_PUBLIC_KEY_PEM
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "printforge.fullname" . }}-jwt
+                  key: jwt-public-key
+            {{- range $key, $value := .Values.apiGateway.env }}
             - name: {{ $key }}
               value: {{ $value | quote }}
             {{- end }}
-          {{- end }}
           volumeMounts:
             - name: jwt-keys
               mountPath: /etc/printforge/jwt
@@ -53,6 +61,11 @@ spec:
             {{- if .Values.tls.enabled }}
             - name: tls-certs
               mountPath: /etc/printforge/tls
+              readOnly: true
+            {{- end }}
+            {{- if .Values.postgresql.tls.caSecret }}
+            - name: db-ca
+              mountPath: /etc/printforge/db-ca
               readOnly: true
             {{- end }}
             - name: tmp
@@ -91,6 +104,12 @@ spec:
         - name: tls-certs
           secret:
             secretName: {{ default (printf "%s-tls" (include "printforge.fullname" .)) .Values.tls.existingSecret }}
+            optional: false
+        {{- end }}
+        {{- if .Values.postgresql.tls.caSecret }}
+        - name: db-ca
+          secret:
+            secretName: {{ .Values.postgresql.tls.caSecret }}
             optional: false
         {{- end }}
         - name: tmp

@@ -56,6 +56,27 @@ pub fn derive_scope(roles: &[Role]) -> Result<DataScope, AdminUiError> {
     Ok(DataScope::Sites(sites))
 }
 
+/// Derive the scope in which a caller may change data.
+///
+/// Same as [`derive_scope`], except that `Auditor` counts for nothing: the
+/// role is read-only. A site admin who is also an auditor can read every site
+/// but change only their own.
+///
+/// # Errors
+///
+/// Returns [`AdminUiError::AccessDenied`] if no role allows changes.
+///
+/// **NIST 800-53 Rev 5:** AC-3 — Access Enforcement, AC-5 — Separation of
+/// Duties
+pub fn derive_write_scope(roles: &[Role]) -> Result<DataScope, AdminUiError> {
+    let writers: Vec<Role> = roles
+        .iter()
+        .filter(|r| !matches!(r, Role::Auditor))
+        .cloned()
+        .collect();
+    derive_scope(&writers)
+}
+
 /// Convert a [`DataScope`] into the list of installation names used by the
 /// fleet/jobs repositories to filter rows.
 ///
@@ -205,9 +226,112 @@ pub fn require_can_grant_role(
     }
 }
 
+/// Most roles one account may hold.
+const MAX_ROLES: usize = 32;
+
+/// Longest site identifier accepted in a role, in bytes.
+const MAX_SITE_LEN: usize = 64;
+
+/// Check that a requested role list is small and well formed. It is stored
+/// with the account and in the audit trail, which cannot be trimmed later.
+///
+/// **NIST 800-53 Rev 5:** SI-10 — Information Input Validation
+///
+/// # Errors
+///
+/// Returns [`AdminUiError::InvalidRequest`] otherwise.
+pub fn validate_requested_roles(roles: &[Role]) -> Result<(), AdminUiError> {
+    let site_ok = |site: &str| {
+        !site.trim().is_empty() && site.len() <= MAX_SITE_LEN && !site.contains(char::is_control)
+    };
+    let valid = roles.len() <= MAX_ROLES
+        && roles
+            .iter()
+            .all(|r| !matches!(r, Role::SiteAdmin(site) if !site_ok(&site.0)));
+    if valid {
+        Ok(())
+    } else {
+        Err(AdminUiError::InvalidRequest {
+            message: "the role list is too long or names an invalid site",
+        })
+    }
+}
+
+/// Check that the caller may replace the roles `current` with `requested`.
+///
+/// Taking a role away needs the same authority as granting it. Otherwise a
+/// site admin could demote a fleet admin at their site.
+///
+/// # Errors
+///
+/// Returns [`AdminUiError::AccessDenied`] when any added or removed role is
+/// beyond the caller's authority.
+///
+/// **NIST 800-53 Rev 5:** AC-3 — Access Enforcement, AC-6 — Least
+/// Privilege.
+pub fn require_can_change_roles(
+    caller_roles: &[Role],
+    current: &[Role],
+    requested: &[Role],
+) -> Result<(), AdminUiError> {
+    let added = requested.iter().filter(|r| !current.contains(r));
+    let removed = current.iter().filter(|r| !requested.contains(r));
+    for role in added.chain(removed) {
+        require_can_grant_role(caller_roles, role)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nist_si10_requested_roles_are_bounded() {
+        // NIST 800-53 Rev 5: SI-10 — Information Input Validation
+        assert!(validate_requested_roles(&[Role::User, Role::SiteAdmin(site("langley"))]).is_ok());
+        assert!(validate_requested_roles(&vec![Role::User; MAX_ROLES + 1]).is_err());
+        for bad in ["", " ", "a\0b", &"x".repeat(MAX_SITE_LEN + 1)] {
+            assert!(validate_requested_roles(&[Role::SiteAdmin(site(bad))]).is_err());
+        }
+    }
+
+    #[test]
+    fn nist_ac5_auditor_has_no_write_scope() {
+        // NIST 800-53 Rev 5: AC-5 — Separation of Duties
+        // Evidence: Auditor alone cannot change anything, and adding it to a
+        // site admin does not widen where they can write.
+        assert!(matches!(
+            derive_write_scope(&[Role::Auditor]),
+            Err(AdminUiError::AccessDenied)
+        ));
+        let scope = derive_write_scope(&[Role::Auditor, Role::SiteAdmin(site("langley"))]).unwrap();
+        assert!(matches!(scope, DataScope::Sites(s) if s == [site("langley")]));
+        assert!(matches!(
+            derive_write_scope(&[Role::FleetAdmin]),
+            Ok(DataScope::Global)
+        ));
+    }
+
+    #[test]
+    fn nist_ac6_removing_a_role_needs_authority_over_it() {
+        // NIST 800-53 Rev 5: AC-6 — Least Privilege
+        // Evidence: a site admin cannot demote a fleet admin, and an empty
+        // request is checked like any other.
+        let site_admin = [Role::SiteAdmin(site("langley"))];
+        for requested in [vec![], vec![Role::User]] {
+            assert!(matches!(
+                require_can_change_roles(&site_admin, &[Role::FleetAdmin], &requested),
+                Err(AdminUiError::AccessDenied)
+            ));
+        }
+        assert!(require_can_change_roles(&[Role::Auditor], &[Role::User], &[]).is_err());
+        // Keeping a role beyond the caller's authority is not a change.
+        let current = [Role::Auditor];
+        let requested = [Role::Auditor, Role::User];
+        assert!(require_can_change_roles(&site_admin, &current, &requested).is_ok());
+        assert!(require_can_change_roles(&[Role::FleetAdmin], &[Role::Auditor], &[]).is_ok());
+    }
 
     fn site(name: &str) -> SiteId {
         SiteId(name.to_string())

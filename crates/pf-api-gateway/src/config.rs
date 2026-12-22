@@ -7,7 +7,8 @@
 
 use std::net::SocketAddr;
 
-use pf_common::config::TlsConfig;
+use ipnet::IpNet;
+use pf_common::config::{DatabaseConfig, TlsConfig};
 use serde::{Deserialize, Serialize};
 
 /// JWT validation configuration.
@@ -61,6 +62,13 @@ pub struct GatewayConfig {
     pub background: BackgroundConfig,
     /// Reports object-storage configuration.
     pub reports: ReportsConfig,
+    /// `PostgreSQL` connection. The gateway does not start without it.
+    pub database: DatabaseConfig,
+    /// Networks of the proxies in front of the gateway. `X-Forwarded-For` is
+    /// ignored unless the TCP peer is in this list. Empty by default.
+    ///
+    /// **NIST 800-53 Rev 5:** AU-3 — Content of Audit Records
+    pub trusted_proxies: Vec<IpNet>,
 }
 
 /// Configuration for the report artifact upload path.
@@ -146,6 +154,8 @@ impl Default for GatewayConfig {
             shutdown_timeout_secs: 30,
             background: BackgroundConfig::default(),
             reports: ReportsConfig::default(),
+            database: DatabaseConfig::default(),
+            trusted_proxies: Vec::new(),
         }
     }
 }
@@ -212,13 +222,21 @@ impl GatewayConfig {
     /// | `PF_GW_MAX_BODY_SIZE` | `max_body_size` | `1048576` |
     /// | `PF_GW_MAX_UPLOAD_SIZE` | `max_upload_size` | `52428800` |
     /// | `PF_GW_SHUTDOWN_TIMEOUT` | `shutdown_timeout_secs` | `30` |
+    /// | `PF_GW_RATE_LIMIT_PER_IP_RPS` | `rate_limit.per_ip_rps` | `100` |
+    /// | `PF_GW_RATE_LIMIT_PER_IP_BURST` | `rate_limit.per_ip_burst` | `200` |
+    /// | `PF_GW_TRUSTED_PROXIES` | `trusted_proxies` | `10.42.0.0/16,192.0.2.10/32` |
+    ///
+    /// The `PF_DB_*` variables are read by [`DatabaseConfig::from_env`].
     ///
     /// # Errors
     ///
     /// Returns an error if an environment variable is present but contains an
     /// unparseable value.
     pub fn from_env() -> Result<Self, anyhow::Error> {
-        let mut cfg = Self::default();
+        let mut cfg = Self {
+            database: DatabaseConfig::from_env()?,
+            ..Self::default()
+        };
 
         if let Ok(v) = std::env::var("PF_GW_LISTEN_ADDR") {
             cfg.listen_addr = v
@@ -242,6 +260,23 @@ impl GatewayConfig {
             cfg.rate_limit.enabled = v
                 .parse()
                 .map_err(|e| anyhow::anyhow!("invalid PF_GW_RATE_LIMIT_ENABLED '{v}': {e}"))?;
+        }
+
+        if let Ok(v) = std::env::var("PF_GW_RATE_LIMIT_PER_IP_RPS") {
+            cfg.rate_limit.per_ip_rps = v
+                .parse()
+                .map_err(|e| anyhow::anyhow!("invalid PF_GW_RATE_LIMIT_PER_IP_RPS '{v}': {e}"))?;
+        }
+
+        if let Ok(v) = std::env::var("PF_GW_RATE_LIMIT_PER_IP_BURST") {
+            cfg.rate_limit.per_ip_burst = v
+                .parse()
+                .map_err(|e| anyhow::anyhow!("invalid PF_GW_RATE_LIMIT_PER_IP_BURST '{v}': {e}"))?;
+        }
+
+        if let Ok(v) = std::env::var("PF_GW_TRUSTED_PROXIES") {
+            cfg.trusted_proxies = parse_networks(&v)
+                .map_err(|e| anyhow::anyhow!("invalid PF_GW_TRUSTED_PROXIES '{v}': {e}"))?;
         }
 
         if let Ok(v) = std::env::var("PF_GW_MAX_BODY_SIZE") {
@@ -300,9 +335,25 @@ impl GatewayConfig {
     }
 }
 
+/// Parses a comma-separated list of CIDR networks. Blank entries are skipped.
+fn parse_networks(list: &str) -> Result<Vec<IpNet>, ipnet::AddrParseError> {
+    list.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::parse)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trusted_proxies_parse_as_networks() {
+        assert_eq!(parse_networks("").unwrap(), vec![]);
+        assert_eq!(parse_networks("10.0.0.0/8, fd00::/8,").unwrap().len(), 2);
+        assert!(parse_networks("10.0.0.0/8,proxy.example").is_err());
+    }
 
     #[test]
     fn default_config_binds_to_8443() {

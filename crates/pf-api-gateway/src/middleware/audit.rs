@@ -7,11 +7,51 @@
 //! Every API request produces a structured audit log entry including
 //! who, what, when, where, and outcome.
 
+use std::future::Future;
 use std::net::IpAddr;
+use std::pin::Pin;
 
 use chrono::{DateTime, Utc};
+use pf_audit::{AuditCollector, AuditError, AuditWriter};
+use pf_common::audit::AuditEvent;
+use pf_common::identity::Edipi;
 use serde::Serialize;
 use uuid::Uuid;
+
+/// Destination for audit events, such as the append-only `audit_events` table.
+///
+/// **NIST 800-53 Rev 5:** AU-12 — Audit Record Generation
+pub trait AuditSink: Send + Sync {
+    /// Record one event. Failures are reported in the operational log; they do
+    /// not change the response, because the operation has already happened.
+    fn record(&self, event: AuditEvent) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
+
+    /// Record one event and report failure, for use before an operation that
+    /// must not happen unrecorded.
+    ///
+    /// **NIST 800-53 Rev 5:** AU-5 — Response to Audit Logging Process Failures
+    fn record_required(
+        &self,
+        event: AuditEvent,
+    ) -> Pin<Box<dyn Future<Output = Result<(), AuditError>> + Send + '_>>;
+}
+
+impl<W: AuditWriter + 'static> AuditSink for AuditCollector<W> {
+    fn record(&self, event: AuditEvent) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async move {
+            if let Err(e) = self.collect(event).await {
+                tracing::error!(error = %e, "AU-12: audit event rejected");
+            }
+        })
+    }
+
+    fn record_required(
+        &self,
+        event: AuditEvent,
+    ) -> Pin<Box<dyn Future<Output = Result<(), AuditError>> + Send + '_>> {
+        Box::pin(self.collect_required(event))
+    }
+}
 
 /// A structured log entry for an API request/response pair.
 ///
@@ -24,11 +64,12 @@ pub struct RequestAuditEntry {
     pub request_id: Uuid,
     /// Timestamp when the request was received.
     pub timestamp: DateTime<Utc>,
-    /// EDIPI of the authenticated user, if any.
-    pub actor: Option<String>,
+    /// The authenticated user, if any. Redacted when emitted to the log.
+    pub actor: Option<Edipi>,
     /// HTTP method.
     pub method: String,
-    /// Request path (without query string to avoid logging sensitive params).
+    /// Route template, such as `/api/v1/users/{edipi}`. Never the actual path,
+    /// which can contain an EDIPI.
     pub path: String,
     /// Client IP address.
     pub source_ip: IpAddr,
@@ -68,7 +109,7 @@ mod tests {
         RequestAuditEntry {
             request_id: Uuid::nil(),
             timestamp: Utc::now(),
-            actor: Some("1234567890".to_string()),
+            actor: Some(Edipi::new("1234567890").unwrap()),
             method: "GET".to_string(),
             path: "/api/v1/jobs".to_string(),
             source_ip: "10.0.0.1".parse().unwrap(),

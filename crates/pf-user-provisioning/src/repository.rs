@@ -10,7 +10,7 @@
 //! User records are never hard-deleted; only soft-deletion (suspension) is
 //! permitted to preserve audit trail integrity.
 
-use pf_common::identity::Edipi;
+use pf_common::identity::{Edipi, Role};
 
 use crate::error::ProvisioningError;
 use crate::service::UserFilter;
@@ -47,6 +47,20 @@ pub trait UserRepository: Send + Sync {
     /// Returns `ProvisioningError::UserNotFound` if the user does not exist.
     /// Returns `ProvisioningError::Repository` on database failure.
     fn update(&self, user: &ProvisionedUser) -> Result<(), ProvisioningError>;
+
+    /// Replace the user's roles if they still equal `expected`, touching no
+    /// other field. Returns `false`, having changed nothing, when no user
+    /// matches.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ProvisioningError::Repository` on database failure.
+    fn update_roles(
+        &self,
+        edipi: &Edipi,
+        expected: &[Role],
+        new_roles: &[Role],
+    ) -> Result<bool, ProvisioningError>;
 
     /// Update only the user's status field.
     ///
@@ -151,6 +165,28 @@ impl UserRepository for InMemoryUserRepository {
         Ok(())
     }
 
+    fn update_roles(
+        &self,
+        edipi: &Edipi,
+        expected: &[Role],
+        new_roles: &[Role],
+    ) -> Result<bool, ProvisioningError> {
+        let mut users = self
+            .users
+            .lock()
+            .map_err(|e| ProvisioningError::Repository {
+                detail: format!("lock poisoned: {e}"),
+            })?;
+        let Some(user) = users
+            .iter_mut()
+            .find(|u| u.edipi.as_str() == edipi.as_str() && u.roles == expected)
+        else {
+            return Ok(false);
+        };
+        user.roles = new_roles.to_vec();
+        Ok(true)
+    }
+
     fn update_status(&self, edipi: &Edipi, status: UserStatus) -> Result<(), ProvisioningError> {
         let mut users = self
             .users
@@ -222,7 +258,6 @@ mod tests {
     use super::*;
     use crate::user::{ProvisioningSource, UserPreferences};
     use chrono::Utc;
-    use pf_common::identity::Role;
     use pf_common::job::CostCenter;
     use uuid::Uuid;
 

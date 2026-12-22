@@ -5,17 +5,18 @@
 //!
 //! **NIST 800-53 Rev 5:** AC-2 — Account Management, AC-3 — Access Enforcement
 //!
-//! These tests exercise the full Axum router with a real `PgUserRepository`
-//! backed by a live `PostgreSQL` database. All tests are `#[ignore = "requires running PostgreSQL — set PF_E2E_ENABLED=1"]` by default
-//! and only run when `PF_E2E_ENABLED=1` is set in the environment:
+//! These tests drive the full Axum router with every service connected to a
+//! live database. They are ignored by default and only run when
+//! `PF_E2E_ENABLED=1` is set:
 //!
 //! ```bash
-//! PF_E2E_ENABLED=1 cargo nextest run -p pf-api-gateway --run-ignored all
+//! PF_E2E_ENABLED=1 cargo test -p pf-api-gateway --test e2e_live -- --ignored
 //! ```
 //!
 //! **Prerequisites:**
-//! - `PostgreSQL` running on `localhost:5432` (user: `printforge`, db: `printforge`)
-//! - Test users seeded in the `users` table
+//! - `scripts/dev-roles.sql`, `migrations/*.sql` and `scripts/seed-dev.sql`
+//!   applied, in that order, by the database owner
+//! - `PF_DB_*` pointing at that database, with `PF_DB_USER=printforge_gateway`
 
 use std::sync::Arc;
 
@@ -24,17 +25,18 @@ use axum::http::{Request, StatusCode};
 use base64::Engine;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, encode};
 use ring::signature::{Ed25519KeyPair, KeyPair};
-use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use tower::ServiceExt;
 use uuid::Uuid;
 
 use pf_api_gateway::config::{GatewayConfig, JwtValidationConfig};
+use pf_api_gateway::reports_generator::{ReportContext, build_report_generator};
 use pf_api_gateway::router::build_router;
 use pf_api_gateway::server::AppState;
+use pf_common::audit::{AuditEvent, EventKind, Outcome};
 use pf_common::config::DatabaseConfig;
-use pf_user_provisioning::pg_repo::PgUserRepository;
-use pf_user_provisioning::{DefaultUserService, UserService};
+use pf_common::identity::Edipi;
+use pf_reports::{ReportState, ReportWorker};
 
 // ---------------------------------------------------------------------------
 // Guard: skip tests when infrastructure is not available
@@ -49,25 +51,12 @@ fn e2e_enabled() -> bool {
 // Database helpers
 // ---------------------------------------------------------------------------
 
-/// Create a `DatabaseConfig` pointing at the local dev `PostgreSQL`.
-fn dev_database_config() -> DatabaseConfig {
-    DatabaseConfig {
-        host: "localhost".to_string(),
-        port: 5432,
-        database: "printforge".to_string(),
-        username: "printforge".to_string(),
-        password: Some(SecretString::from("printforge-dev-only".to_string())),
-        max_connections: 5,
-        tls: None,
-    }
-}
-
-/// Create a connection pool to the dev database.
-async fn dev_pool() -> sqlx::PgPool {
-    let cfg = dev_database_config();
+/// Create a connection pool from the `PF_DB_*` variables.
+async fn live_pool() -> sqlx::PgPool {
+    let cfg = DatabaseConfig::from_env().expect("PF_DB_* variables");
     pf_common::database::create_pool(&cfg)
         .await
-        .expect("failed to connect to dev PostgreSQL — is it running on localhost:5432?")
+        .expect("failed to connect to PostgreSQL")
 }
 
 // ---------------------------------------------------------------------------
@@ -142,13 +131,8 @@ fn issue_test_token(enc: &EncodingKey, sub: &str, roles: &[&str], exp_offset_sec
 // AppState builder with real services
 // ---------------------------------------------------------------------------
 
-/// Build an `AppState` wired to real `PostgreSQL` via `PgUserRepository`.
+/// Build the same `AppState` the server builds, with every service connected.
 async fn live_app_state(dec: DecodingKey) -> AppState {
-    let pool = dev_pool().await;
-
-    let repo = PgUserRepository::new(pool);
-    let user_svc: Arc<dyn UserService> = Arc::new(DefaultUserService::new(Box::new(repo)));
-
     let config = GatewayConfig {
         jwt: JwtValidationConfig {
             issuer: "printforge".to_string(),
@@ -157,20 +141,38 @@ async fn live_app_state(dec: DecodingKey) -> AppState {
         },
         ..GatewayConfig::default()
     };
-
-    AppState {
-        config: Arc::new(config),
-        jwt_decoding_key: Some(Arc::new(dec)),
-        user_service: Some(user_svc),
-        job_service: None,
-        fleet_service: None,
-        accounting_service: None,
-        audit_service: None,
-        alert_service: None,
-        report_service: None,
-        enroll: None,
-    }
+    let pool = live_pool().await;
+    AppState::with_database(Arc::new(config), Some(Arc::new(dec)), pool.clone(), pool)
 }
+
+/// Send one request with a token for `sub` and return the status and body.
+async fn call(
+    app: &axum::Router,
+    enc: &EncodingKey,
+    (sub, roles): (&str, &[&str]),
+    method: &str,
+    uri: &str,
+    body: Option<serde_json::Value>,
+) -> (StatusCode, serde_json::Value) {
+    let token = issue_test_token(enc, sub, roles, 3600);
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let bytes = body_bytes(resp).await;
+    let json = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+    (status, json)
+}
+
+const USER: (&str, &[&str]) = ("1234567890", &["User"]);
+const FLEET_ADMIN: (&str, &[&str]) = ("0000000000", &["FleetAdmin"]);
+const SITE_ADMIN: (&str, &[&str]) = ("0000000000", &["SiteAdmin:LANGLEY"]);
+const AUDITOR: (&str, &[&str]) = ("0000000000", &["Auditor"]);
 
 // ---------------------------------------------------------------------------
 // Response deserialization types
@@ -233,7 +235,7 @@ async fn e2e_list_users_from_database() {
     let app = build_router(state);
 
     // Issue a FleetAdmin JWT to authorize the list-users call.
-    let token = issue_test_token(&enc, "1234567890", &["FleetAdmin"], 3600);
+    let token = issue_test_token(&enc, "0000000000", &["FleetAdmin"], 3600);
     let req = Request::builder()
         .uri("/api/v1/users")
         .header("Authorization", format!("Bearer {token}"))
@@ -289,7 +291,7 @@ async fn e2e_get_user_by_edipi() {
     let state = live_app_state(dec).await;
     let app = build_router(state);
 
-    let token = issue_test_token(&enc, "1234567890", &["FleetAdmin"], 3600);
+    let token = issue_test_token(&enc, "0000000000", &["FleetAdmin"], 3600);
     let req = Request::builder()
         .uri("/api/v1/users/1234567890")
         .header("Authorization", format!("Bearer {token}"))
@@ -360,4 +362,415 @@ async fn e2e_health_check_with_services() {
         !text.contains("no backends"),
         "readyz should NOT report 'no backends' when user_service is wired, got '{text}'"
     );
+}
+
+/// Every read endpoint works against the real column types.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires running PostgreSQL — set PF_E2E_ENABLED=1"]
+async fn e2e_every_read_endpoint_succeeds() {
+    if !e2e_enabled() {
+        return;
+    }
+    let (enc, dec, _) = generate_test_keys();
+    let app = build_router(live_app_state(dec).await);
+
+    // Each path with the callers it admits; the others must get 403.
+    let site_scoped: &[_] = &[FLEET_ADMIN, SITE_ADMIN, AUDITOR];
+    let everyone: &[_] = &[USER, FLEET_ADMIN, SITE_ADMIN, AUDITOR];
+    let cases = [
+        ("/api/v1/jobs", everyone),
+        ("/api/v1/printers", everyone),
+        ("/api/v1/printers/PRN-0001", everyone),
+        ("/api/v1/printers/PRN-0001/status", everyone),
+        ("/api/v1/users", &[FLEET_ADMIN]),
+        ("/api/v1/accounting/reports/chargeback", &[FLEET_ADMIN]),
+        ("/api/v1/audit/events", &[AUDITOR]),
+        (
+            "/api/v1/audit/events?actor=1234567890&action=PolicyAllow",
+            &[AUDITOR],
+        ),
+        ("/api/v1/admin/dashboard/kpis", site_scoped),
+        ("/api/v1/admin/fleet/overview", site_scoped),
+        ("/api/v1/admin/fleet/printers", site_scoped),
+        ("/api/v1/admin/jobs", site_scoped),
+        ("/api/v1/admin/users", site_scoped),
+        ("/api/v1/admin/users/1234567890/quota", site_scoped),
+        ("/api/v1/admin/alerts", site_scoped),
+    ];
+    for (uri, admitted) in cases {
+        for caller in everyone {
+            let expected = if admitted.contains(caller) {
+                StatusCode::OK
+            } else {
+                StatusCode::FORBIDDEN
+            };
+            let (status, body) = call(&app, &enc, *caller, "GET", uri, None).await;
+            assert_eq!(status, expected, "GET {uri} as {}: {body}", caller.1[0]);
+        }
+    }
+
+    // Unfinished, so it must not answer as if it had evidence.
+    let uri = "/api/v1/audit/nist-evidence";
+    let (status, _) = call(&app, &enc, AUDITOR, "GET", uri, None).await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+
+    // SC-7: only fleet admins see printer addresses.
+    let uri = "/api/v1/printers/PRN-0001";
+    let (_, body) = call(&app, &enc, FLEET_ADMIN, "GET", uri, None).await;
+    assert_eq!(body["ip_address"], "10.0.1.42");
+    let (_, body) = call(&app, &enc, USER, "GET", uri, None).await;
+    assert!(body.get("ip_address").is_none());
+
+    let (status, body) = call(&app, &enc, USER, "GET", "/api/v1/accounting/quota", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// A job can be submitted, listed, released and cancelled.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires running PostgreSQL — set PF_E2E_ENABLED=1"]
+async fn e2e_job_lifecycle() {
+    if !e2e_enabled() {
+        return;
+    }
+    let (enc, dec, _) = generate_test_keys();
+    let app = build_router(live_app_state(dec).await);
+    let submit = serde_json::json!({
+        "document_name": "e2e.pdf",
+        "cost_center_code": "CC-001",
+        "cost_center_name": "Test",
+    });
+
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let (status, body) = call(
+            &app,
+            &enc,
+            USER,
+            "POST",
+            "/api/v1/jobs",
+            Some(submit.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        ids.push(body["job_id"].as_str().expect("job_id").to_string());
+    }
+
+    let release = serde_json::json!({ "printer_id": "PRN-0001" });
+    let uri = format!("/api/v1/jobs/{}/release", ids[0]);
+    for caller in [SITE_ADMIN, FLEET_ADMIN] {
+        let (status, _) = call(&app, &enc, caller, "POST", &uri, Some(release.clone())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{}", caller.1[0]);
+    }
+    let (status, body) = call(&app, &enc, USER, "POST", &uri, Some(release)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "Waiting");
+
+    let uri = format!("/api/v1/jobs/{}", ids[1]);
+    let (status, body) = call(&app, &enc, USER, "DELETE", &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// A report can be queued and read back.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires running PostgreSQL — set PF_E2E_ENABLED=1"]
+async fn e2e_report_is_queued() {
+    if !e2e_enabled() {
+        return;
+    }
+    let (enc, dec, _) = generate_test_keys();
+    let app = build_router(live_app_state(dec).await);
+    let request = serde_json::json!({
+        "kind": "Utilization",
+        "format": "Json",
+        "start_date": "2026-01-01",
+        "end_date": "2026-01-31",
+    });
+    let uri = "/api/v1/admin/reports/generate";
+    // Costs cannot be limited to a site, so a site's chargeback is refused.
+    let chargeback = serde_json::json!({
+        "kind": "Chargeback",
+        "format": "Json",
+        "start_date": "2026-01-01",
+        "end_date": "2026-01-31",
+        "site_id": "LANGLEY",
+    });
+    let (status, _) = call(&app, &enc, SITE_ADMIN, "POST", uri, Some(chargeback)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, body) = call(&app, &enc, FLEET_ADMIN, "POST", uri, Some(request)).await;
+    assert!(status.is_success(), "{status}: {body}");
+
+    // It covers every site, so a site admin may not read it.
+    let id = body["report_id"]
+        .as_str()
+        .or(body["id"].as_str())
+        .expect("id");
+    let uri = format!("/api/v1/admin/reports/{id}");
+    let (status, body) = call(&app, &enc, FLEET_ADMIN, "GET", &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = call(&app, &enc, SITE_ADMIN, "GET", &uri, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+/// **NIST 800-53 Rev 5:** AC-6 — Least Privilege
+/// Evidence: a site admin cannot give anyone a fleet-wide role on either
+/// role endpoint, and a refused change leaves the stored roles as they were.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires running PostgreSQL — set PF_E2E_ENABLED=1"]
+async fn nist_ac6_site_admin_cannot_escalate() {
+    if !e2e_enabled() {
+        return;
+    }
+    let (enc, dec, _) = generate_test_keys();
+    let app = build_router(live_app_state(dec).await);
+
+    for uri in [
+        "/api/v1/users/1234567890/roles",
+        "/api/v1/admin/users/1234567890/roles",
+    ] {
+        let body = serde_json::json!({
+            "user_id": "1234567890",
+            "roles": ["FleetAdmin"],
+            "reason": "test",
+        });
+        let (status, _) = call(&app, &enc, SITE_ADMIN, "PATCH", uri, Some(body)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
+
+    // An auditor cannot strip roles by sending none.
+    let uri = "/api/v1/admin/users/1234567890/roles";
+    let body = serde_json::json!({ "user_id": "1234567890", "roles": [], "reason": "test" });
+    let (status, _) = call(&app, &enc, AUDITOR, "PATCH", uri, Some(body)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let uri = "/api/v1/users/1234567890";
+    let (_, user) = call(&app, &enc, FLEET_ADMIN, "GET", uri, None).await;
+    assert_eq!(user["roles"], serde_json::json!(["User"]));
+}
+
+/// **NIST 800-53 Rev 5:** AU-12 — Audit Record Generation
+/// Evidence: an authenticated request is stored with its actor, resource and
+/// outcome, and an unauthenticated one is not attributed to anybody.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires running PostgreSQL — set PF_E2E_ENABLED=1"]
+async fn nist_au12_requests_are_stored() {
+    if !e2e_enabled() {
+        return;
+    }
+    let (enc, dec, _) = generate_test_keys();
+    let state = live_app_state(dec).await;
+    let pool = state.db.clone().expect("pool");
+    let app = build_router(state);
+
+    // A random job ID makes the target unique to this run.
+    let path = format!("/api/v1/jobs/{}", Uuid::now_v7());
+    let (status, _) = call(&app, &enc, USER, "GET", &path, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let anonymous = Request::builder().uri(&path).body(Body::empty()).unwrap();
+    let resp = app.oneshot(anonymous).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    let rows: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT actor_edipi, action, outcome FROM audit_events WHERE target = $1")
+            .bind(format!("GET {path}"))
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        rows,
+        [(
+            "1234567890".to_string(),
+            "PolicyAllow".to_string(),
+            "Failure".to_string()
+        )]
+    );
+}
+
+/// **NIST 800-53 Rev 5:** AU-9 — Protection of Audit Information
+/// Evidence: the role the gateway connects as cannot change or remove audit
+/// records.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires running PostgreSQL — set PF_E2E_ENABLED=1"]
+async fn nist_au9_application_role_cannot_rewrite_audit_events() {
+    if !e2e_enabled() {
+        return;
+    }
+    let pool = live_pool().await;
+    for statement in [
+        "UPDATE audit_events SET outcome = 'Success' WHERE false",
+        "DELETE FROM audit_events WHERE false",
+        "TRUNCATE audit_events",
+    ] {
+        let err = sqlx::query(statement).execute(&pool).await.unwrap_err();
+        let code = err
+            .as_database_error()
+            .and_then(|e| e.code().map(String::from));
+        assert_eq!(code.as_deref(), Some("42501"), "{statement}");
+    }
+}
+
+/// **NIST 800-53 Rev 5:** AU-3 — Content of Audit Records
+/// Evidence: a role change is stored before it runs and again with its
+/// outcome, including the previous roles, the requested roles and the reason.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires running PostgreSQL — set PF_E2E_ENABLED=1"]
+async fn nist_au3_role_change_records_what_changed() {
+    if !e2e_enabled() {
+        return;
+    }
+    let (enc, dec, _) = generate_test_keys();
+    let state = live_app_state(dec).await;
+    let pool = state.db.clone().expect("pool");
+    let app = build_router(state);
+
+    // Same roles as before, so that parallel tests are not affected.
+    let reason = Uuid::now_v7().to_string();
+    let body = serde_json::json!({
+        "user_id": "1234567890",
+        "roles": ["User"],
+        "reason": reason,
+    });
+    let uri = "/api/v1/admin/users/1234567890/roles";
+    let (status, body) = call(&app, &enc, FLEET_ADMIN, "PATCH", uri, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let completed: serde_json::Value = sqlx::query_scalar(
+        "SELECT payload FROM audit_events \
+         WHERE action = 'RoleChanged' AND payload->>'reason' = $1",
+    )
+    .bind(&reason)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(completed["previous_roles"], serde_json::json!(["User"]));
+    assert_eq!(completed["requested_roles"], serde_json::json!(["User"]));
+    assert_eq!(completed["status"], 200);
+
+    let requested: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_events \
+         WHERE payload->>'phase' = 'requested' \
+         AND payload->>'correlation_id' = $1 AND target = $2",
+    )
+    .bind(completed["correlation_id"].as_str())
+    .bind(format!("PATCH {uri}"))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(requested, 1);
+}
+
+/// The background jobs' queries work: every kind of report is picked up and
+/// generated, and resolved alerts past their retention are deleted.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires running PostgreSQL — set PF_E2E_ENABLED=1"]
+async fn e2e_background_jobs() {
+    if !e2e_enabled() {
+        return;
+    }
+    let (enc, dec, _) = generate_test_keys();
+    let state = live_app_state(dec).await;
+    let app = build_router(state.clone());
+
+    let mut queued = Vec::new();
+    for kind in [
+        "Chargeback",
+        "Utilization",
+        "QuotaCompliance",
+        "WasteReduction",
+    ] {
+        let request = serde_json::json!({
+            "kind": kind,
+            "format": "Csv",
+            "start_date": "2026-01-01",
+            "end_date": "2026-01-31",
+        });
+        let uri = "/api/v1/admin/reports/generate";
+        let (status, body) = call(&app, &enc, FLEET_ADMIN, "POST", uri, Some(request)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        queued.push(body["report_id"].as_str().expect("report_id").to_string());
+    }
+
+    let reports = state.report_service.clone().expect("reports");
+    let worker = ReportWorker::new(
+        reports.clone(),
+        build_report_generator(ReportContext {
+            accounting: state.accounting_service.clone().expect("accounting"),
+            users: state.user_service.clone(),
+            fleet: state.fleet_service.clone(),
+            jobs: state.job_service.clone(),
+            uploader: None,
+        }),
+    );
+    while worker.run_one().await.unwrap().is_some() {}
+    for id in queued {
+        let record = reports.get(id.parse().unwrap()).await.unwrap();
+        assert_eq!(record.state, ReportState::Ready, "{record:?}");
+    }
+
+    let long_ago = chrono::Utc::now() - chrono::Duration::days(36_500);
+    state
+        .alert_service
+        .expect("alerts")
+        .sweep_resolved_before(long_ago)
+        .await
+        .unwrap();
+}
+
+/// **NIST 800-53 Rev 5:** AU-12 — Audit Record Generation
+/// Evidence: input chosen to break or flood the audit store does neither.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires running PostgreSQL — set PF_E2E_ENABLED=1"]
+async fn nist_au12_hostile_input_cannot_suppress_or_flood_records() {
+    if !e2e_enabled() {
+        return;
+    }
+    let (enc, dec, _) = generate_test_keys();
+    let state = live_app_state(dec).await;
+    let pool = state.db.clone().expect("pool");
+    let sink = state.audit_sink.clone().expect("sink");
+    let app = build_router(state);
+
+    let uri = "/api/v1/admin/users/1234567890/roles";
+    let body = serde_json::json!({
+        "user_id": "1234567890", "roles": ["User"], "reason": "a\u{0}b",
+    });
+    let (status, _) = call(&app, &enc, FLEET_ADMIN, "PATCH", uri, Some(body)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let uri = format!("/api/v1/jobs/{}/release", Uuid::now_v7());
+    let body = serde_json::json!({ "printer_id": format!("PRN-{}", "9".repeat(500_000)) });
+    let (status, _) = call(&app, &enc, USER, "POST", &uri, Some(body)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (rows, largest): (i64, i32) = sqlx::query_as(
+        "SELECT COUNT(*), MAX(length(payload::text)) FROM audit_events WHERE target = $1",
+    )
+    .bind(format!("POST {uri}"))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, 2);
+    assert!(largest < 1024, "{largest}");
+
+    // Even if a handler lets such a value through, the event is stored.
+    let id = Uuid::now_v7();
+    let mut payload = serde_json::Map::new();
+    payload.insert("reason".into(), "a\u{0}b".into());
+    sink.record(AuditEvent {
+        id,
+        timestamp: chrono::Utc::now(),
+        actor: Edipi::new("0000000000").unwrap(),
+        action: EventKind::PolicyAllow,
+        target: "test".to_string(),
+        outcome: Outcome::Success,
+        source_ip: "127.0.0.1".parse().unwrap(),
+        nist_control: None,
+        payload,
+    })
+    .await;
+    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_events WHERE id = $1")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, 1);
 }

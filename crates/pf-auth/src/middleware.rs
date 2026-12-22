@@ -10,6 +10,9 @@
 //! [`Identity`]. To use it in a handler, your Axum state must implement
 //! [`HasJwtConfig`].
 
+use std::convert::Infallible;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
 use axum::extract::FromRequestParts;
 use axum::http::StatusCode;
 use axum::http::request::Parts;
@@ -17,7 +20,7 @@ use axum::response::{IntoResponse, Response};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use pf_common::identity::{Edipi, Identity, Role, SiteId};
 
-use crate::jwt::PrintForgeClaims;
+use crate::jwt::{PrintForgeClaims, TokenScope};
 
 /// Error type returned by auth middleware when authentication or
 /// authorization fails. Implements `IntoResponse` for Axum integration.
@@ -31,6 +34,17 @@ pub enum AuthRejection {
     InvalidToken,
     /// Token was valid but the user lacks the required role.
     InsufficientRole,
+    /// The account could not be checked, so access is denied for now.
+    AccountCheckUnavailable,
+}
+
+/// Why [`HasJwtConfig::account_roles`] returned no roles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountError {
+    /// The account does not exist or is suspended.
+    Inactive,
+    /// The account store could not be read.
+    Unavailable,
 }
 
 impl IntoResponse for AuthRejection {
@@ -39,6 +53,9 @@ impl IntoResponse for AuthRejection {
             Self::MissingToken => (StatusCode::UNAUTHORIZED, "authentication required"),
             Self::InvalidToken => (StatusCode::UNAUTHORIZED, "authentication failed"),
             Self::InsufficientRole => (StatusCode::FORBIDDEN, "access denied"),
+            Self::AccountCheckUnavailable => {
+                (StatusCode::SERVICE_UNAVAILABLE, "service unavailable")
+            }
         };
         (status, msg).into_response()
     }
@@ -58,6 +75,78 @@ pub trait HasJwtConfig {
 
     /// Expected `aud` claim.
     fn jwt_audience(&self) -> &str;
+
+    /// Roles the account holds now, read from the account store.
+    ///
+    /// A token outlives changes to the account it was issued for, so it is
+    /// never enough on its own.
+    ///
+    /// **NIST 800-53 Rev 5:** AC-2(3) — Disable Accounts
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AccountError::Inactive`] for a missing or suspended account
+    /// and [`AccountError::Unavailable`] when that cannot be determined.
+    fn account_roles(&self, edipi: &Edipi) -> Result<Vec<Role>, AccountError>;
+}
+
+/// Records who made a request, for middleware that runs outside the handler.
+///
+/// Audit middleware puts an empty slot in the request extensions and reads it
+/// once the handler has finished. [`RequireAuth`] fills it only after the token
+/// has been verified, so the slot never holds an unauthenticated claim.
+///
+/// **NIST 800-53 Rev 5:** AU-3 — Content of Audit Records
+#[derive(Debug, Clone, Default)]
+pub struct ActorSlot(Arc<OnceLock<Edipi>>);
+
+impl ActorSlot {
+    /// The authenticated caller, if the handler authenticated one.
+    #[must_use]
+    pub fn get(&self) -> Option<&Edipi> {
+        self.0.get()
+    }
+
+    fn record(&self, edipi: &Edipi) {
+        // A second extractor in the same request sees the same token.
+        let _ = self.0.set(edipi.clone());
+    }
+}
+
+/// Facts about a request that only its handler knows, such as the roles a
+/// change replaced. Audit middleware stores them with the request's event.
+///
+/// Extracting it never fails: without audit middleware the details go nowhere.
+///
+/// **NIST 800-53 Rev 5:** AU-3 — Content of Audit Records
+#[derive(Debug, Clone, Default)]
+pub struct AuditDetails(Arc<Mutex<serde_json::Map<String, serde_json::Value>>>);
+
+impl AuditDetails {
+    /// Add one named value.
+    pub fn insert(&self, key: &str, value: impl Into<serde_json::Value>) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key.to_string(), value.into());
+    }
+
+    /// Everything recorded so far.
+    #[must_use]
+    pub fn snapshot(&self) -> serde_json::Map<String, serde_json::Value> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for AuditDetails {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Ok(parts.extensions.get::<Self>().cloned().unwrap_or_default())
+    }
 }
 
 /// Authenticated user identity extracted from a valid JWT bearer token.
@@ -80,12 +169,27 @@ where
             AuthRejection::InvalidToken
         })?;
 
-        let identity = validate_and_extract(
+        let mut identity = validate_and_extract(
             token,
             decoding_key,
             state.jwt_issuer(),
             state.jwt_audience(),
         )?;
+
+        if let Some(slot) = parts.extensions.get::<ActorSlot>() {
+            slot.record(&identity.edipi);
+        }
+
+        // AC-2(3), AC-6: use only roles the account still holds.
+        let held = state.account_roles(&identity.edipi).map_err(|e| match e {
+            AccountError::Inactive => AuthRejection::InsufficientRole,
+            AccountError::Unavailable => AuthRejection::AccountCheckUnavailable,
+        })?;
+        identity.roles.retain(|role| held.contains(role));
+        if identity.roles.is_empty() {
+            tracing::warn!("token carries no role the account still holds");
+            return Err(AuthRejection::InsufficientRole);
+        }
 
         Ok(Self(identity))
     }
@@ -113,7 +217,11 @@ fn parse_role_str(s: &str) -> Option<Role> {
         "FleetAdmin" => Some(Role::FleetAdmin),
         "Auditor" => Some(Role::Auditor),
         other if other.starts_with("SiteAdmin:") => {
-            let site = other.strip_prefix("SiteAdmin:")?;
+            let site = other.strip_prefix("SiteAdmin:")?.trim();
+            // An empty site would match records that belong to no site.
+            if site.is_empty() {
+                return None;
+            }
             Some(Role::SiteAdmin(SiteId(site.to_string())))
         }
         _ => None,
@@ -141,6 +249,12 @@ fn validate_and_extract(
     })?;
 
     let claims = token_data.claims;
+
+    // AC-3: a printer-release token is good for one printer, not for the API.
+    if claims.scope != TokenScope::Session {
+        tracing::warn!("token scope is not valid for the API");
+        return Err(AuthRejection::InvalidToken);
+    }
 
     let edipi = Edipi::new(&claims.sub).map_err(|_| {
         tracing::warn!("JWT sub claim is not a valid EDIPI");
@@ -291,6 +405,8 @@ mod tests {
             Some(Role::SiteAdmin(SiteId("SITE-001".to_string())))
         );
         assert_eq!(parse_role_str("Invalid"), None);
+        assert_eq!(parse_role_str("SiteAdmin:"), None);
+        assert_eq!(parse_role_str("SiteAdmin: "), None);
     }
 
     #[test]

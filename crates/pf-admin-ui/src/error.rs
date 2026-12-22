@@ -42,6 +42,17 @@ pub enum AdminUiError {
         service: &'static str,
     },
 
+    /// The record changed after the caller's request was authorized.
+    #[error("the record was changed by another request")]
+    Conflict,
+
+    /// The request asks for something that cannot be done.
+    #[error("{message}")]
+    InvalidRequest {
+        /// Explanation shown to the caller.
+        message: &'static str,
+    },
+
     /// Input validation failed.
     #[error("validation error: {0}")]
     Validation(#[from] pf_common::error::ValidationError),
@@ -91,7 +102,10 @@ impl IntoResponse for AdminUiError {
                     "service unavailable".to_string(),
                 )
             }
-            Self::Validation(_) => (StatusCode::BAD_REQUEST, self.to_string()),
+            Self::Conflict => (StatusCode::CONFLICT, self.to_string()),
+            Self::InvalidRequest { .. } | Self::Validation(_) => {
+                (StatusCode::BAD_REQUEST, self.to_string())
+            }
             Self::Internal { source } => {
                 tracing::error!(error = %source, "internal admin UI error");
                 (

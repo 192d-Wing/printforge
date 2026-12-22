@@ -15,6 +15,7 @@ use tracing::{info, warn};
 
 use crate::error::JobQueueError;
 use crate::lifecycle;
+use crate::release::authorize_release;
 use crate::repository::JobRepository;
 use crate::service::{
     AdminJobSummary, JobService, JobStatusCounts, JobSummary, SubmitJobRequest, WasteStats,
@@ -25,20 +26,20 @@ use crate::service::{
 /// **NIST 800-53 Rev 5:** AC-3 — Access Enforcement
 ///
 /// Returns `Ok(())` if the caller owns the job or has an admin role
-/// (`FleetAdmin` or `SiteAdmin`).
+/// (`FleetAdmin`).
+///
+/// A `SiteAdmin` is refused: a job does not carry its owner's site, so site
+/// scope cannot be checked here. Site-scoped listing is `list_jobs_admin`.
 fn authorize_caller(caller: &Identity, job: &JobMetadata) -> Result<(), JobQueueError> {
     // Owner always has access.
     if caller.edipi.as_str() == job.owner.as_str() {
         return Ok(());
     }
 
-    // Admins (FleetAdmin, SiteAdmin) have access.
-    let is_admin = caller
-        .roles
-        .iter()
-        .any(|r| matches!(r, Role::FleetAdmin | Role::SiteAdmin(_)));
+    // Fleet admins have access to every site.
+    let is_fleet_admin = caller.roles.iter().any(|r| matches!(r, Role::FleetAdmin));
 
-    if is_admin {
+    if is_fleet_admin {
         return Ok(());
     }
 
@@ -57,6 +58,9 @@ fn authorize_caller(caller: &Identity, job: &JobMetadata) -> Result<(), JobQueue
 pub struct JobServiceImpl<R: JobRepository> {
     repo: R,
 }
+
+/// Most jobs one user may have waiting for release.
+const MAX_HELD_JOBS: u64 = 200;
 
 impl<R: JobRepository> JobServiceImpl<R> {
     /// Create a new `JobServiceImpl` backed by the given repository.
@@ -79,6 +83,15 @@ impl<R: JobRepository + Send + Sync + 'static> JobService for JobServiceImpl<R> 
         Box<dyn std::future::Future<Output = Result<JobMetadata, JobQueueError>> + Send + '_>,
     > {
         Box::pin(async move {
+            // SC-5: bound what one account can store.
+            let (_, held) = self
+                .repo
+                .list_by_owner(&owner.edipi, Some(JobStatus::Held), 1, 0)
+                .await?;
+            if held >= MAX_HELD_JOBS {
+                return Err(JobQueueError::TooManyHeldJobs);
+            }
+
             let job = JobMetadata {
                 id: JobId::generate(),
                 owner: owner.edipi.clone(),
@@ -114,13 +127,22 @@ impl<R: JobRepository + Send + Sync + 'static> JobService for JobServiceImpl<R> 
     fn list_jobs(
         &self,
         caller: Identity,
+        status: Option<JobStatus>,
+        limit: u32,
+        offset: u32,
     ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<Vec<JobSummary>, JobQueueError>> + Send + '_>,
+        Box<
+            dyn std::future::Future<Output = Result<(Vec<JobSummary>, u64), JobQueueError>>
+                + Send
+                + '_,
+        >,
     > {
         Box::pin(async move {
-            let jobs = self.repo.list_by_owner(&caller.edipi).await?;
-            let summaries = jobs.iter().map(JobSummary::from).collect();
-            Ok(summaries)
+            let (jobs, total) = self
+                .repo
+                .list_by_owner(&caller.edipi, status, limit, offset)
+                .await?;
+            Ok((jobs.iter().map(JobSummary::from).collect(), total))
         })
     }
 
@@ -157,7 +179,9 @@ impl<R: JobRepository + Send + Sync + 'static> JobService for JobServiceImpl<R> 
     > {
         Box::pin(async move {
             let job = self.repo.get_by_id(&id).await?;
-            authorize_caller(&caller, &job)?;
+            // AC-3: only the owner releases a job. An administrator who could
+            // would be able to print other people's documents.
+            authorize_release(&job, &caller.edipi)?;
 
             // Validate the transition via the state machine.
             let _transition = lifecycle::transition(
@@ -170,7 +194,17 @@ impl<R: JobRepository + Send + Sync + 'static> JobService for JobServiceImpl<R> 
 
             // Atomically set status + target printer so a concurrent read
             // can't observe Waiting with a null target_printer_id.
-            self.repo.release(&id, &printer_id).await?;
+            self.repo
+                .release(&id, &printer_id)
+                .await
+                .map_err(|e| match e {
+                    // The job was held a moment ago, so another request won.
+                    JobQueueError::NotFound => JobQueueError::InvalidTransition {
+                        from: job.status,
+                        to: JobStatus::Waiting,
+                    },
+                    other => other,
+                })?;
 
             // Re-fetch to return updated metadata.
             let updated = self.repo.get_by_id(&id).await?;
@@ -219,7 +253,14 @@ impl<R: JobRepository + Send + Sync + 'static> JobService for JobServiceImpl<R> 
                     // We mark as Failed (via update_status) then Purged.
                     // This is a cancellation shortcut: we bypass the state machine
                     // validation for the intermediate step and use mark_purged.
-                    self.repo.mark_purged(std::slice::from_ref(&id)).await?;
+                    let purged = self.repo.mark_purged(std::slice::from_ref(&id)).await?;
+                    if purged == 0 {
+                        // Released or purged since it was read.
+                        return Err(JobQueueError::InvalidTransition {
+                            from: job.status,
+                            to: JobStatus::Purged,
+                        });
+                    }
                 }
                 // Any other active state cannot be cancelled.
                 _ => {
@@ -341,17 +382,31 @@ mod tests {
                 .ok_or(JobQueueError::NotFound)
         }
 
-        async fn list_by_owner(&self, owner: &Edipi) -> Result<Vec<JobMetadata>, JobQueueError> {
+        async fn list_by_owner(
+            &self,
+            owner: &Edipi,
+            status: Option<JobStatus>,
+            limit: u32,
+            offset: u32,
+        ) -> Result<(Vec<JobMetadata>, u64), JobQueueError> {
             let map = self
                 .jobs
                 .lock()
                 .map_err(|e| JobQueueError::Repository(format!("lock poisoned: {e}").into()))?;
-            let results: Vec<JobMetadata> = map
+            let mut matching: Vec<JobMetadata> = map
                 .values()
                 .filter(|j| j.owner.as_str() == owner.as_str())
+                .filter(|j| status.is_none_or(|s| j.status == s))
                 .cloned()
                 .collect();
-            Ok(results)
+            matching.sort_by_key(|j| std::cmp::Reverse(j.submitted_at));
+            let total = matching.len() as u64;
+            let page = matching
+                .into_iter()
+                .skip(offset as usize)
+                .take(limit as usize)
+                .collect();
+            Ok((page, total))
         }
 
         async fn list_by_status(
@@ -395,7 +450,10 @@ mod tests {
                 .jobs
                 .lock()
                 .map_err(|e| JobQueueError::Repository(format!("lock poisoned: {e}").into()))?;
-            let job = map.get_mut(id.as_uuid()).ok_or(JobQueueError::NotFound)?;
+            let job = map
+                .get_mut(id.as_uuid())
+                .filter(|j| j.status == JobStatus::Held)
+                .ok_or(JobQueueError::NotFound)?;
             job.status = JobStatus::Waiting;
             job.target_printer = Some(printer_id.clone());
             job.released_at = Some(Utc::now());
@@ -669,21 +727,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn nist_ac3_site_admin_can_get_any_job() {
+    async fn nist_ac3_site_admin_cannot_reach_another_users_job() {
         // NIST 800-53 Rev 5: AC-3 — Access Enforcement
-        // Evidence: SiteAdmin can access any user's job.
+        // Evidence: a job does not carry its owner's site, so a SiteAdmin is
+        // refused rather than given access to every site's jobs.
         let svc = make_service();
         let owner = make_user("1234567890");
-        let admin = make_site_admin("0987654321");
-        let req = make_submit_request();
+        let admin = make_site_admin("0000000000");
 
-        let submitted = svc.submit_job(owner.clone(), req).await.unwrap();
-        let fetched = svc
-            .get_job(admin.clone(), submitted.id.clone())
-            .await
-            .unwrap();
+        let job = svc.submit_job(owner, make_submit_request()).await.unwrap();
 
-        assert_eq!(fetched.id.as_uuid(), submitted.id.as_uuid());
+        let get = svc.get_job(admin.clone(), job.id.clone()).await;
+        assert!(matches!(get, Err(JobQueueError::Unauthorized)));
+        let cancel = svc.cancel_job(admin, job.id).await;
+        assert!(matches!(cancel, Err(JobQueueError::Unauthorized)));
     }
 
     #[tokio::test]
@@ -718,6 +775,40 @@ mod tests {
             .await;
 
         assert!(matches!(result, Err(JobQueueError::Unauthorized)));
+    }
+
+    #[tokio::test]
+    async fn nist_ac3_fleet_admin_cannot_release_another_users_job() {
+        // NIST 800-53 Rev 5: AC-3 — Access Enforcement
+        // Evidence: seeing a job does not include the right to print it.
+        let svc = make_service();
+        let job = svc
+            .submit_job(make_user("1234567890"), make_submit_request())
+            .await
+            .unwrap();
+        let printer = PrinterId::new("PRN-0042").unwrap();
+
+        let result = svc
+            .release_job(make_admin("0000000000"), job.id, printer)
+            .await;
+        assert!(matches!(result, Err(JobQueueError::Unauthorized)));
+    }
+
+    #[tokio::test]
+    async fn nist_sc5_held_jobs_per_user_are_limited() {
+        // NIST 800-53 Rev 5: SC-5 — Denial-of-Service Protection
+        let svc = make_service();
+        let owner = make_user("1234567890");
+        for _ in 0..MAX_HELD_JOBS {
+            svc.submit_job(owner.clone(), make_submit_request())
+                .await
+                .unwrap();
+        }
+        let extra = svc.submit_job(owner.clone(), make_submit_request()).await;
+        assert!(matches!(extra, Err(JobQueueError::TooManyHeldJobs)));
+
+        let (page, total) = svc.list_jobs(owner, None, 10, 195).await.unwrap();
+        assert_eq!((page.len(), total), (5, MAX_HELD_JOBS));
     }
 
     #[tokio::test]
@@ -822,8 +913,8 @@ mod tests {
             .await
             .unwrap();
 
-        let a_jobs = svc.list_jobs(user_a.clone()).await.unwrap();
-        let b_jobs = svc.list_jobs(user_b.clone()).await.unwrap();
+        let (a_jobs, _) = svc.list_jobs(user_a.clone(), None, 50, 0).await.unwrap();
+        let (b_jobs, _) = svc.list_jobs(user_b.clone(), None, 50, 0).await.unwrap();
 
         assert_eq!(a_jobs.len(), 2);
         assert_eq!(b_jobs.len(), 1);

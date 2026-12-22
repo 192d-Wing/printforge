@@ -68,6 +68,7 @@ pub fn transition(
         outcome,
         source_ip,
         nist_control: Some("AU-2, AU-12".to_string()),
+        payload: serde_json::Map::default(),
     };
 
     Ok(Transition {
@@ -133,6 +134,7 @@ impl Auditable for JobTransitionEvent {
             outcome: Outcome::Success,
             source_ip: self.source_ip,
             nist_control: Some("AU-2, AU-12".to_string()),
+            payload: serde_json::Map::default(),
         }
     }
 }

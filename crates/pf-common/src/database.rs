@@ -6,35 +6,38 @@
 //! Provides shared database infrastructure used by all `PrintForge` crates
 //! that connect to `PostgreSQL`.
 
+use std::time::Duration;
+
 use secrecy::ExposeSecret;
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
-use tracing::info;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
+use tracing::{info, warn};
 
-use crate::config::DatabaseConfig;
+use crate::config::{DatabaseConfig, DbSslMode};
 use crate::error::CommonError;
+
+/// How long to wait for a connection before giving up.
+const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Creates a `PostgreSQL` connection pool from the provided configuration.
 ///
+/// Connects once before returning, so an unreachable database is an error.
 /// The password is extracted via [`secrecy::ExposeSecret`] and never logged.
 /// The pool is configured with `max_connections` from the [`DatabaseConfig`].
 pub async fn create_pool(cfg: &DatabaseConfig) -> Result<PgPool, CommonError> {
-    let password = cfg
-        .password
-        .as_ref()
-        .map(|s| s.expose_secret().to_string())
-        .unwrap_or_default();
-
-    let connection_string = format!(
-        "postgres://{}:{}@{}:{}/{}",
-        cfg.username, password, cfg.host, cfg.port, cfg.database,
-    );
-
     let pool = PgPoolOptions::new()
         .max_connections(cfg.max_connections)
-        .connect(&connection_string)
+        .acquire_timeout(ACQUIRE_TIMEOUT)
+        .connect_with(connect_options(cfg))
         .await
         .map_err(|e| CommonError::Database(e.to_string()))?;
+
+    if !cfg.ssl_mode.verifies_server() {
+        warn!(
+            ssl_mode = ?cfg.ssl_mode,
+            "SC-8: the database server is not authenticated; set PF_DB_SSL_MODE=verify-full"
+        );
+    }
 
     info!(
         host = %cfg.host,
@@ -45,6 +48,30 @@ pub async fn create_pool(cfg: &DatabaseConfig) -> Result<PgPool, CommonError> {
     );
 
     Ok(pool)
+}
+
+/// Builds connection options field by field, so that no character in the
+/// password can change the meaning of a connection URL.
+fn connect_options(cfg: &DatabaseConfig) -> PgConnectOptions {
+    let mut options = PgConnectOptions::new_without_pgpass()
+        .host(&cfg.host)
+        .port(cfg.port)
+        .database(&cfg.database)
+        .username(&cfg.username)
+        .ssl_mode(match cfg.ssl_mode {
+            DbSslMode::Disable => PgSslMode::Disable,
+            DbSslMode::Prefer => PgSslMode::Prefer,
+            DbSslMode::Require => PgSslMode::Require,
+            DbSslMode::VerifyCa => PgSslMode::VerifyCa,
+            DbSslMode::VerifyFull => PgSslMode::VerifyFull,
+        });
+    if let Some(ref password) = cfg.password {
+        options = options.password(password.expose_secret());
+    }
+    if let Some(ref ca) = cfg.ca_bundle_path {
+        options = options.ssl_root_cert(ca);
+    }
+    options
 }
 
 /// Runs embedded SQL migrations against the database.

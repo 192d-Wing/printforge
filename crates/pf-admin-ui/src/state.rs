@@ -13,7 +13,9 @@
 use std::sync::Arc;
 
 use jsonwebtoken::DecodingKey;
-use pf_auth::middleware::HasJwtConfig;
+use pf_auth::middleware::{AccountError, HasJwtConfig};
+use pf_common::identity::{Edipi, Role};
+use pf_user_provisioning::{ProvisioningError, UserService, UserStatus};
 
 /// Shared state for the admin dashboard router.
 ///
@@ -61,6 +63,33 @@ pub struct AdminState {
     pub reports: Option<Arc<dyn pf_reports::ReportService>>,
 }
 
+/// Reads the roles an account holds now, for [`HasJwtConfig::account_roles`].
+///
+/// Denies when no user service is connected.
+///
+/// **NIST 800-53 Rev 5:** AC-2(3) — Disable Accounts
+///
+/// # Errors
+///
+/// See [`HasJwtConfig::account_roles`].
+pub fn account_roles(
+    users: Option<&Arc<dyn UserService>>,
+    edipi: &Edipi,
+) -> Result<Vec<Role>, AccountError> {
+    let users = users.ok_or(AccountError::Unavailable)?;
+    match users.get_user(edipi) {
+        Ok(user) if user.status == UserStatus::Active => Ok(user.roles),
+        Ok(_) | Err(ProvisioningError::UserNotFound { .. }) => {
+            tracing::warn!("access denied: account is missing or suspended");
+            Err(AccountError::Inactive)
+        }
+        Err(e) => {
+            tracing::error!(error = ?e, "account lookup failed");
+            Err(AccountError::Unavailable)
+        }
+    }
+}
+
 impl HasJwtConfig for AdminState {
     fn jwt_decoding_key(&self) -> Option<&DecodingKey> {
         self.jwt_decoding_key.as_deref()
@@ -72,6 +101,10 @@ impl HasJwtConfig for AdminState {
 
     fn jwt_audience(&self) -> &str {
         &self.jwt_audience
+    }
+
+    fn account_roles(&self, edipi: &Edipi) -> Result<Vec<Role>, AccountError> {
+        account_roles(self.users.as_ref(), edipi)
     }
 }
 

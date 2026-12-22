@@ -6,17 +6,39 @@
 //! **NIST 800-53 Rev 5:** SC-8 — Transmission Confidentiality,
 //! AC-17 — Remote Access
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use jsonwebtoken::DecodingKey;
+use pf_accounting::AccountingServiceImpl;
+use pf_accounting::pg_repo::PgAccountingRepository;
+use pf_audit::pg_repo::PgAuditRepository;
+use pf_audit::{AuditCollector, AuditServiceImpl};
+use pf_common::config::DatabaseConfig;
+use pf_fleet_mgr::pg_alert_repo::PgAlertRepository;
+use pf_fleet_mgr::pg_repo::PgPrinterRepository;
+use pf_fleet_mgr::{AlertServiceImpl, FleetServiceImpl};
+use pf_job_queue::JobServiceImpl;
+use pf_job_queue::pg_repo::PgJobRepository;
+use pf_reports::{PgReportRepository, ReportServiceImpl};
+use pf_user_provisioning::DefaultUserService;
+use pf_user_provisioning::pg_repo::PgUserRepository;
+use sqlx::PgPool;
 use tokio::signal;
 use tokio::sync::watch;
 use tracing::{info, warn};
 
 use crate::background;
 use crate::config::GatewayConfig;
+use crate::middleware::audit::AuditSink;
 use crate::router::build_router;
+
+/// Connections reserved for writing audit events.
+const AUDIT_CONNECTIONS: u32 = 3;
+
+/// System name written into exported NIST evidence.
+const AUDIT_SYSTEM_NAME: &str = "PrintForge";
 
 /// Shared application state available to all route handlers and middleware.
 #[derive(Clone)]
@@ -69,6 +91,95 @@ pub struct AppState {
     /// return 404 — unconfigured deployments stay silent rather than
     /// advertising a half-working portal.
     pub enroll: Option<pf_enroll_portal::EnrollState>,
+
+    /// Connection pool checked by `/readyz`. The gateway is not ready without
+    /// one.
+    pub db: Option<PgPool>,
+
+    /// Append-only store for authenticated requests.
+    ///
+    /// **NIST 800-53 Rev 5:** AU-12 — Audit Record Generation
+    pub audit_sink: Option<Arc<dyn AuditSink>>,
+}
+
+impl AppState {
+    /// Connect every backend service to `pool`. Audit events are written through
+    /// `audit_pool`, so that slow queries cannot starve them of connections.
+    ///
+    /// The enrollment portal stays unmounted: its login callbacks are not
+    /// implemented.
+    #[must_use]
+    pub fn with_database(
+        config: Arc<GatewayConfig>,
+        jwt_decoding_key: Option<Arc<DecodingKey>>,
+        pool: PgPool,
+        audit_pool: PgPool,
+    ) -> Self {
+        Self {
+            config,
+            jwt_decoding_key,
+            user_service: Some(Arc::new(DefaultUserService::new(Box::new(
+                PgUserRepository::new(pool.clone()),
+            )))),
+            job_service: Some(Arc::new(JobServiceImpl::new(PgJobRepository::new(
+                pool.clone(),
+            )))),
+            fleet_service: Some(Arc::new(FleetServiceImpl::new(PgPrinterRepository::new(
+                pool.clone(),
+            )))),
+            accounting_service: Some(Arc::new(AccountingServiceImpl::new(
+                PgAccountingRepository::new(pool.clone()),
+            ))),
+            audit_service: Some(Arc::new(AuditServiceImpl::new(
+                PgAuditRepository::new(pool.clone()),
+                AUDIT_SYSTEM_NAME,
+            ))),
+            alert_service: Some(Arc::new(AlertServiceImpl::new(PgAlertRepository::new(
+                pool.clone(),
+            )))),
+            report_service: Some(Arc::new(ReportServiceImpl::new(PgReportRepository::new(
+                pool.clone(),
+            )))),
+            enroll: None,
+            audit_sink: Some(Arc::new(AuditCollector::new(
+                PgAuditRepository::new(audit_pool),
+                false,
+            ))),
+            db: Some(pool),
+        }
+    }
+}
+
+/// Check that the database has the schema the gateway needs, and that the
+/// connected role cannot rewrite the audit trail.
+///
+/// **NIST 800-53 Rev 5:** AU-9 — Protection of Audit Information
+async fn check_schema(pool: &PgPool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Migration 014 is the newest one the gateway's queries depend on.
+    let migrated: bool = sqlx::query_scalar(
+        "SELECT to_regclass('audit_events') IS NOT NULL AND EXISTS (\
+             SELECT 1 FROM information_schema.columns \
+             WHERE table_name = 'jobs' AND column_name = 'target_printer_id')",
+    )
+    .fetch_one(pool)
+    .await?;
+    if !migrated {
+        return Err("database schema is missing or out of date: apply migrations/ first".into());
+    }
+
+    let can_rewrite: bool = sqlx::query_scalar(
+        "SELECT bool_or(has_table_privilege(t, p)) \
+         FROM unnest(ARRAY['audit_events', 'audit_events_archive']) AS t, \
+              unnest(ARRAY['UPDATE', 'DELETE', 'TRUNCATE']) AS p",
+    )
+    .fetch_one(pool)
+    .await?;
+    if can_rewrite {
+        return Err("AU-9: this database role can modify audit records: \
+             connect as a member of printforge_app, not as the owner of the tables"
+            .into());
+    }
+    Ok(())
 }
 
 impl std::fmt::Debug for AppState {
@@ -84,6 +195,8 @@ impl std::fmt::Debug for AppState {
             .field("alert_service", &self.alert_service.is_some())
             .field("report_service", &self.report_service.is_some())
             .field("enroll", &self.enroll.is_some())
+            .field("db", &self.db.is_some())
+            .field("audit_sink", &self.audit_sink.is_some())
             .finish()
     }
 }
@@ -97,7 +210,7 @@ impl std::fmt::Debug for AppState {
 ///
 /// # Errors
 ///
-/// Returns an error if the server fails to bind or encounters a fatal
+/// Returns an error if the database is unreachable or not migrated, or if the server fails to bind or encounters a fatal
 /// I/O error during operation.
 ///
 /// # Panics
@@ -116,18 +229,15 @@ pub async fn run(config: GatewayConfig) -> Result<(), Box<dyn std::error::Error 
         Some(Arc::new(key))
     };
 
-    let state = AppState {
-        config: Arc::new(config),
-        jwt_decoding_key,
-        user_service: None,
-        job_service: None,
-        fleet_service: None,
-        accounting_service: None,
-        audit_service: None,
-        alert_service: None,
-        report_service: None,
-        enroll: None,
-    };
+    let pool = pf_common::database::create_pool(&config.database).await?;
+    check_schema(&pool).await?;
+    let audit_pool = pf_common::database::create_pool(&DatabaseConfig {
+        max_connections: AUDIT_CONNECTIONS,
+        ..config.database.clone()
+    })
+    .await?;
+
+    let state = AppState::with_database(Arc::new(config), jwt_decoding_key, pool, audit_pool);
 
     // Spawn background tasks before the server so they're ready to accept
     // shutdown notifications alongside the Axum listener. Tasks that need a
@@ -169,7 +279,9 @@ pub async fn run(config: GatewayConfig) -> Result<(), Box<dyn std::error::Error 
 
     let listener = tokio::net::TcpListener::bind(listen_addr).await?;
 
-    axum::serve(listener, app)
+    // The peer address feeds the rate limiter and the audit trail.
+    let service = app.into_make_service_with_connect_info::<SocketAddr>();
+    axum::serve(listener, service)
         .with_graceful_shutdown(shutdown_signal(shutdown_timeout))
         .await?;
 
@@ -267,6 +379,8 @@ mod tests {
             alert_service: None,
             report_service: None,
             enroll: None,
+            db: None,
+            audit_sink: None,
         };
         let cloned = state.clone();
         assert_eq!(cloned.config.listen_addr, state.config.listen_addr);

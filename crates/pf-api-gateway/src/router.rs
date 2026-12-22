@@ -7,16 +7,25 @@
 //! Every route MUST be authenticated unless explicitly allowlisted.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use axum::Router;
-use axum::extract::State;
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{Request, StatusCode};
+use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
 use axum::routing::get;
+use axum::{Extension, Router};
+use ipnet::IpNet;
 use pf_admin_ui::AdminState;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
+use crate::middleware::layers::{
+    AuditIntentState, AuditState, RateLimitState, audit_intent_mw, audit_mw, rate_limit_mw,
+    route_template,
+};
+use crate::middleware::rate_limit::RateLimiter;
 use crate::middleware::request_id::RequestIdLayer;
 use crate::server::AppState;
 
@@ -33,34 +42,74 @@ pub const PUBLIC_ROUTES: &[&str] = &["/healthz", "/readyz", "/enroll/**"];
 /// Layer ordering (outermost first):
 /// 1. Request ID injection
 /// 2. Tracing
-/// 3. CORS
-/// 4. Routes
+/// 3. Audit
+/// 4. CORS
+/// 5. Per-IP rate limit (not on the health probes)
+/// 6. Body size limit, then the audit record written before a change
+/// 7. Routes
 pub fn build_router(state: AppState) -> Router {
     let cors = build_cors_layer(&state);
 
     let admin = pf_admin_ui::routes::admin_routes().with_state(build_admin_state(&state));
 
-    let api_v1 = crate::routes::api_routes().nest("/admin", admin);
+    let trusted_proxies: Arc<[IpNet]> = state.config.trusted_proxies.as_slice().into();
 
-    let mut public = Router::new()
-        .route("/healthz", get(healthz))
-        .route("/readyz", get(readyz));
+    let mut limited = Router::new().nest(
+        "/api/v1",
+        crate::routes::api_routes()
+            .nest("/admin", admin)
+            .layer(from_fn_with_state(
+                AuditIntentState {
+                    app: state.clone(),
+                    trusted_proxies: trusted_proxies.clone(),
+                },
+                audit_intent_mw,
+            ))
+            .layer(DefaultBodyLimit::max(state.config.max_body_size)),
+    );
 
     // Mount the enrollment portal when configured. Silent no-op when
     // AppState.enroll is None so the endpoints 404 rather than serve
     // half-baked responses.
     if let Some(enroll_state) = state.enroll.clone() {
         let enroll = pf_enroll_portal::routes::portal_routes().with_state(enroll_state);
-        public = public.nest("/enroll", enroll);
+        limited = limited.nest("/enroll", enroll);
     }
 
+    if state.config.rate_limit.enabled {
+        limited = limited.layer(from_fn_with_state(
+            RateLimitState {
+                per_ip: Arc::new(RateLimiter::per_ip(&state.config.rate_limit)),
+                trusted_proxies: trusted_proxies.clone(),
+            },
+            rate_limit_mw,
+        ));
+    }
+
+    // The probes are not rate limited: a flood that shares the kubelet's
+    // address could otherwise get the pod restarted.
     Router::new()
-        .nest("/api/v1", api_v1)
-        .merge(public)
+        .merge(limited)
+        .route("/healthz", get(healthz))
+        .route("/readyz", get(readyz))
+        .layer(Extension(ReadyCache::default()))
         .layer(cors)
-        .layer(TraceLayer::new_for_http())
+        .layer(from_fn_with_state(
+            AuditState {
+                sink: state.audit_sink.clone(),
+                trusted_proxies,
+            },
+            audit_mw,
+        ))
+        .layer(TraceLayer::new_for_http().make_span_with(request_span))
         .layer(RequestIdLayer)
         .with_state(state)
+}
+
+/// Span for a request. Uses the route template, not the URI, because paths can
+/// contain an EDIPI.
+fn request_span(req: &Request<Body>) -> tracing::Span {
+    tracing::debug_span!("request", method = %req.method(), route = route_template(req))
 }
 
 /// Project the gateway's [`AppState`] onto the subset of state the admin-ui
@@ -119,25 +168,55 @@ async fn healthz() -> impl IntoResponse {
     (StatusCode::OK, "ok")
 }
 
+/// How long the readiness probe waits for the database.
+const READY_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long a readiness result is reused.
+const READY_CACHE_TTL: Duration = Duration::from_secs(1);
+
+/// Last readiness result. Holding the lock during the check means that any
+/// number of probes cause at most one database query at a time.
+#[derive(Debug, Clone, Default)]
+struct ReadyCache(Arc<tokio::sync::Mutex<Option<(Instant, bool)>>>);
+
 /// Kubernetes readiness probe.
 ///
-/// Returns 200 OK when the gateway is ready to accept traffic.
-/// Checks whether backend services are configured. If no services
-/// are wired (e.g., in unit tests), returns `"ready (no backends)"`.
-/// If at least one service is configured, returns `"ready"`.
-async fn readyz(State(state): State<AppState>) -> impl IntoResponse {
-    let has_any_backend = state.user_service.is_some()
-        || state.job_service.is_some()
-        || state.fleet_service.is_some()
-        || state.accounting_service.is_some()
-        || state.audit_service.is_some()
-        || state.alert_service.is_some()
-        || state.report_service.is_some();
-
-    if has_any_backend {
+/// Returns 200 only when the database answers. The response does not say why
+/// the gateway is not ready, because the route is public.
+async fn readyz(
+    State(state): State<AppState>,
+    Extension(cache): Extension<ReadyCache>,
+) -> impl IntoResponse {
+    let mut last = cache.0.lock().await;
+    let ready = match *last {
+        Some((at, ready)) if at.elapsed() < READY_CACHE_TTL => ready,
+        _ => {
+            let ready = database_ready(state.db.as_ref()).await;
+            *last = Some((Instant::now(), ready));
+            ready
+        }
+    };
+    if ready {
         (StatusCode::OK, "ready")
     } else {
-        (StatusCode::OK, "ready (no backends)")
+        (StatusCode::SERVICE_UNAVAILABLE, "not ready")
+    }
+}
+
+async fn database_ready(db: Option<&sqlx::PgPool>) -> bool {
+    let Some(db) = db else {
+        return false;
+    };
+    match tokio::time::timeout(READY_TIMEOUT, pf_common::database::health_check(db)).await {
+        Ok(Ok(())) => true,
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "readiness check failed");
+            false
+        }
+        Err(_) => {
+            tracing::warn!("readiness check timed out");
+            false
+        }
     }
 }
 
@@ -145,8 +224,6 @@ async fn readyz(State(state): State<AppState>) -> impl IntoResponse {
 mod tests {
     use std::sync::Arc;
 
-    use axum::body::Body;
-    use axum::http::Request;
     use tower::ServiceExt;
 
     use super::*;
@@ -164,6 +241,8 @@ mod tests {
             alert_service: None,
             report_service: None,
             enroll: None,
+            db: None,
+            audit_sink: None,
         }
     }
 
@@ -179,31 +258,57 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn readyz_returns_200() {
+    async fn readyz_fails_without_a_database() {
         let app = build_router(test_state());
         let req = Request::builder()
             .uri("/readyz")
             .body(Body::empty())
             .unwrap();
         let resp = app.oneshot(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[tokio::test]
-    async fn readyz_returns_200_with_no_services() {
-        let app = build_router(test_state());
-        let req = Request::builder()
-            .uri("/readyz")
+    async fn nist_sc5_router_enforces_the_rate_limit() {
+        // NIST 800-53 Rev 5: SC-5 — Denial-of-Service Protection
+        // Evidence: the limiter is installed, and changing X-Forwarded-For
+        // does not avoid it.
+        let mut config = GatewayConfig::default();
+        config.rate_limit.per_ip_rps = 1;
+        config.rate_limit.per_ip_burst = 2;
+        let app = build_router(AppState {
+            config: Arc::new(config),
+            ..test_state()
+        });
+
+        let mut statuses = Vec::new();
+        for i in 0..3 {
+            let req = Request::builder()
+                .uri("/api/v1/jobs")
+                .header("x-forwarded-for", format!("203.0.113.{i}"))
+                .body(Body::empty())
+                .unwrap();
+            let resp = app.clone().oneshot(req).await.unwrap();
+            if resp.status() == StatusCode::TOO_MANY_REQUESTS {
+                assert!(resp.headers().contains_key("retry-after"));
+            }
+            statuses.push(resp.status());
+        }
+        assert_eq!(
+            statuses,
+            [
+                StatusCode::UNAUTHORIZED,
+                StatusCode::UNAUTHORIZED,
+                StatusCode::TOO_MANY_REQUESTS
+            ]
+        );
+
+        // The probe still answers when the caller's bucket is empty.
+        let probe = Request::builder()
+            .uri("/healthz")
             .body(Body::empty())
             .unwrap();
-        let resp = app.oneshot(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-
-        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let text = String::from_utf8(body.to_vec()).unwrap();
-        assert_eq!(text, "ready (no backends)");
+        assert_eq!(app.oneshot(probe).await.unwrap().status(), StatusCode::OK);
     }
 
     #[tokio::test]
