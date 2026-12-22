@@ -13,6 +13,8 @@ VITE_API_TARGET=http://localhost:8443 npm run dev
 
 The dev server listens on `:5173` and proxies `/api` + `/enroll` to the
 gateway at `VITE_API_TARGET` (defaults to `http://localhost:8443`).
+The gateway serves HTTPS unless it is started with `PF_GW_INSECURE_HTTP=true`,
+which is for local development only.
 
 ## Auth (dev mode)
 

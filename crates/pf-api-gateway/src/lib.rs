@@ -20,6 +20,7 @@ pub mod reports_generator;
 pub mod router;
 pub mod routes;
 pub mod server;
+pub mod tls;
 pub mod validation;
 
 // Re-exports for convenience.

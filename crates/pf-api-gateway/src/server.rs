@@ -6,10 +6,12 @@
 //! **NIST 800-53 Rev 5:** SC-8 — Transmission Confidentiality,
 //! AC-17 — Remote Access
 
+use std::future::{Future, IntoFuture};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::serve::ListenerExt;
 use jsonwebtoken::DecodingKey;
 use pf_accounting::AccountingServiceImpl;
 use pf_accounting::pg_repo::PgAccountingRepository;
@@ -26,13 +28,14 @@ use pf_user_provisioning::DefaultUserService;
 use pf_user_provisioning::pg_repo::PgUserRepository;
 use sqlx::PgPool;
 use tokio::signal;
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tracing::{info, warn};
 
 use crate::background;
 use crate::config::GatewayConfig;
 use crate::middleware::audit::AuditSink;
 use crate::router::build_router;
+use crate::tls::{CertificateStore, TlsListener, server_config};
 
 /// Connections reserved for writing audit events.
 const AUDIT_CONNECTIONS: u32 = 3;
@@ -201,17 +204,36 @@ impl std::fmt::Debug for AppState {
     }
 }
 
+/// Loads the TLS certificate, or returns `None` if plain HTTP was asked for.
+///
+/// **NIST 800-53 Rev 5:** SC-8 — Transmission Confidentiality
+fn load_certificate(
+    config: &GatewayConfig,
+) -> Result<Option<Arc<CertificateStore>>, Box<dyn std::error::Error + Send + Sync>> {
+    match (&config.tls, config.insecure_http) {
+        (Some(tls), false) => Ok(Some(Arc::new(CertificateStore::load(tls)?))),
+        (None, true) => {
+            warn!("SC-8: serving plain HTTP; TLS must be terminated in front of the gateway");
+            Ok(None)
+        }
+        (Some(_), true) => Err("PF_GW_INSECURE_HTTP conflicts with PF_GW_TLS_CERT".into()),
+        (None, false) => {
+            Err("SC-8: no TLS certificate: set PF_GW_TLS_CERT and PF_GW_TLS_KEY".into())
+        }
+    }
+}
+
 /// Build and run the API gateway server.
 ///
-/// Binds to the configured listen address, optionally with TLS, and
-/// performs graceful shutdown on `SIGTERM` / `SIGINT`.
+/// Binds to the configured listen address with TLS, and performs graceful shutdown on `SIGTERM` / `SIGINT`.
 ///
 /// **NIST 800-53 Rev 5:** SC-8 — Transmission Confidentiality
 ///
 /// # Errors
 ///
-/// Returns an error if the database is unreachable or not migrated, or if the server fails to bind or encounters a fatal
-/// I/O error during operation.
+/// Returns an error if the TLS certificate is missing or unacceptable, if the
+/// database is unreachable or not migrated, or if the server fails to bind or
+/// encounters a fatal I/O error during operation.
 ///
 /// # Panics
 ///
@@ -219,6 +241,8 @@ impl std::fmt::Debug for AppState {
 pub async fn run(config: GatewayConfig) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let shutdown_timeout = Duration::from_secs(config.shutdown_timeout_secs);
     let listen_addr = config.listen_addr;
+    let trusted_proxies = config.trusted_proxies.clone();
+    let certificate = load_certificate(&config)?;
 
     let jwt_decoding_key = if config.jwt.public_key_pem.is_empty() {
         warn!("no JWT public key configured — authentication will reject all requests");
@@ -275,15 +299,29 @@ pub async fn run(config: GatewayConfig) -> Result<(), Box<dyn std::error::Error 
 
     let app = build_router(state);
 
-    info!(%listen_addr, "starting API gateway");
+    info!(%listen_addr, tls = certificate.is_some(), "starting API gateway");
 
     let listener = tokio::net::TcpListener::bind(listen_addr).await?;
 
     // The peer address feeds the rate limiter and the audit trail.
     let service = app.into_make_service_with_connect_info::<SocketAddr>();
-    axum::serve(listener, service)
-        .with_graceful_shutdown(shutdown_signal(shutdown_timeout))
-        .await?;
+    let draining = Arc::new(Notify::new());
+    if let Some(certificate) = certificate {
+        let listener = TlsListener::new(
+            listener,
+            server_config(Arc::clone(&certificate))?,
+            trusted_proxies,
+        )?;
+        background_handles.push(certificate.spawn_reload(shutdown_rx));
+        // `tap_io` is what lets axum pass on the peer address of a custom listener.
+        let server = axum::serve(listener.tap_io(|_| {}), service)
+            .with_graceful_shutdown(shutdown_signal(Arc::clone(&draining)));
+        drain(server.into_future(), &draining, shutdown_timeout).await?;
+    } else {
+        let server = axum::serve(listener, service)
+            .with_graceful_shutdown(shutdown_signal(Arc::clone(&draining)));
+        drain(server.into_future(), &draining, shutdown_timeout).await?;
+    }
 
     // Fan out shutdown to background tasks and await their tick completion.
     let _ = shutdown_tx.send(true);
@@ -331,9 +369,28 @@ async fn build_report_uploader(
     }))
 }
 
-/// Wait for a shutdown signal (`SIGTERM` or `Ctrl+C`), then allow a grace
-/// period for in-flight requests to complete.
-async fn shutdown_signal(timeout: Duration) {
+/// Run `server` until it stops. Once `draining` is notified, requests in flight
+/// get `timeout` to finish, so that a stalled client cannot block shutdown.
+async fn drain(
+    server: impl Future<Output = std::io::Result<()>>,
+    draining: &Notify,
+    timeout: Duration,
+) -> std::io::Result<()> {
+    let expired = async {
+        draining.notified().await;
+        tokio::time::sleep(timeout).await;
+    };
+    tokio::select! {
+        result = server => result,
+        () = expired => {
+            warn!("closing connections that did not finish in time");
+            Ok(())
+        }
+    }
+}
+
+/// Wait for a shutdown signal (`SIGTERM` or `Ctrl+C`), then notify `draining`.
+async fn shutdown_signal(draining: Arc<Notify>) {
     let ctrl_c = async {
         signal::ctrl_c()
             .await
@@ -356,15 +413,41 @@ async fn shutdown_signal(timeout: Duration) {
         () = terminate => { info!("received SIGTERM, initiating graceful shutdown"); },
     }
 
-    warn!(
-        timeout_secs = timeout.as_secs(),
-        "waiting for in-flight requests to complete"
-    );
+    draining.notify_one();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nist_sc8_plain_http_must_be_asked_for() {
+        // NIST 800-53 Rev 5: SC-8 — Transmission Confidentiality
+        // Evidence: without a certificate the gateway refuses to start.
+        let mut config = GatewayConfig::default();
+        assert!(load_certificate(&config).is_err());
+        config.insecure_http = true;
+        assert!(load_certificate(&config).unwrap().is_none());
+        config.tls = Some(pf_common::config::TlsConfig {
+            cert_path: "/nonexistent/tls.crt".into(),
+            key_path: "/nonexistent/tls.key".into(),
+            ca_bundle_path: None,
+            require_client_cert: false,
+        });
+        assert!(load_certificate(&config).is_err());
+        config.insecure_http = false;
+        assert!(load_certificate(&config).is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_requests_do_not_block_shutdown() {
+        let draining = Notify::new();
+        draining.notify_one();
+        let stalled = std::future::pending();
+        drain(stalled, &draining, Duration::from_secs(30))
+            .await
+            .unwrap();
+    }
 
     #[test]
     fn app_state_clones() {

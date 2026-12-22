@@ -118,7 +118,8 @@ helm install printforge \
   --set global.image.pullPolicy=IfNotPresent \
   --set postgresql.auth.existingSecret=printforge-db-secret \
   --set rustfs.existingSecret=printforge-rustfs-secret \
-  --set tls.existingSecret=printforge-tls-secret
+  --set tls.existingSecret=printforge-tls-secret \
+  --set driverService.tls.existingSecret=printforge-driver-tls-secret
 ```
 
 For edge (K3s) cache-node deployments, install with the cache-node profile:

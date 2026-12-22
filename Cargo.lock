@@ -2493,6 +2493,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "aws-config",
+ "aws-lc-rs",
  "aws-sdk-s3",
  "axum",
  "axum-extra",
@@ -2512,6 +2513,7 @@ dependencies = [
  "pf-reports",
  "pf-user-provisioning",
  "proptest",
+ "rcgen",
  "ring",
  "rustls",
  "secrecy",
@@ -2520,12 +2522,14 @@ dependencies = [
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "tokio-test",
  "tower",
  "tower-http",
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "x509-parser",
 ]
 
 [[package]]

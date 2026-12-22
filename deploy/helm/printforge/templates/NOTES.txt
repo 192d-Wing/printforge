@@ -22,6 +22,11 @@ IMPORTANT: Before this deployment is production-ready, you MUST:
        kubectl create secret tls {{ include "printforge.fullname" . }}-tls \
          --cert=server.crt --key=server.key -n {{ .Release.Namespace }}
      {{- end }}
+     The key must be ECDSA P-384, or RSA of at least 3072 bits.
+     {{- if not .Values.tls.certManager.enabled }}
+     The driver service needs its own certificate in the secret
+     {{ default (printf "%s-driver-service-tls" (include "printforge.fullname" .)) .Values.driverService.tls.existingSecret }}.
+     {{- end }}
 
 SERVICES:
 

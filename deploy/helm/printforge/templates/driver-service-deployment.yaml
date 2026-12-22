@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 PrintForge Contributors
+{{- if and .Values.tls.existingSecret (eq .Values.tls.existingSecret .Values.driverService.tls.existingSecret) }}
+{{- fail "driverService.tls.existingSecret must not be the gateway's secret (NIST SC-12)" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -72,7 +75,7 @@ spec:
       volumes:
         - name: tls-certs
           secret:
-            secretName: {{ default (printf "%s-tls" (include "printforge.fullname" .)) .Values.tls.existingSecret }}
+            secretName: {{ default (printf "%s-driver-service-tls" (include "printforge.fullname" .)) .Values.driverService.tls.existingSecret }}
             optional: false
         - name: tmp
           emptyDir:

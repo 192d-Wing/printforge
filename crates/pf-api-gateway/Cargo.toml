@@ -38,6 +38,8 @@ tower = { workspace = true }
 tower-http = { workspace = true }
 hyper = { workspace = true }
 rustls = { workspace = true }
+tokio-rustls = { workspace = true }
+x509-parser = { workspace = true }
 jsonwebtoken = { workspace = true }
 secrecy = { workspace = true }
 ring = { workspace = true }
@@ -52,6 +54,8 @@ path = "src/main.rs"
 [dev-dependencies]
 tokio-test = { workspace = true }
 proptest = { workspace = true }
+rcgen = { workspace = true }
+aws-lc-rs = { workspace = true }
 
 [lints]
 workspace = true

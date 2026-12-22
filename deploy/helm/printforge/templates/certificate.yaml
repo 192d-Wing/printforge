@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 PrintForge Contributors
+#
+# NIST 800-53 Rev 5: SC-8, SC-12, SC-17
+# Certificates issued by cert-manager. Each service has its own key, so that a
+# compromised service cannot impersonate another.
+{{- if and .Values.tls.enabled .Values.tls.certManager.enabled }}
+{{- if or .Values.tls.existingSecret .Values.driverService.tls.existingSecret }}
+{{- fail "set either an existingSecret or tls.certManager.enabled, not both" }}
+{{- end }}
+{{- $fullname := include "printforge.fullname" . }}
+{{- $issuer := required "tls.certManager.issuerRef.name is required when cert-manager is enabled" .Values.tls.certManager.issuerRef.name }}
+{{- $secrets := dict "api-gateway" (printf "%s-tls" $fullname) "driver-service" (printf "%s-driver-service-tls" $fullname) }}
+{{- range $service, $secret := $secrets }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $secret }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "printforge.componentLabels" (dict "root" $ "component" $service) | nindent 4 }}
+spec:
+  secretName: {{ $secret }}
+  issuerRef:
+    name: {{ $issuer | quote }}
+    kind: {{ $.Values.tls.certManager.issuerRef.kind | quote }}
+  # The gateway accepts only P-384, or RSA of at least 3072 bits.
+  privateKey:
+    algorithm: ECDSA
+    size: 384
+    rotationPolicy: Always
+  usages:
+    - digital signature
+    - server auth
+  dnsNames:
+    - {{ $fullname }}-{{ $service }}
+    - {{ $fullname }}-{{ $service }}.{{ $.Release.Namespace }}.svc
+    - {{ $fullname }}-{{ $service }}.{{ $.Release.Namespace }}.svc.cluster.local
+    {{- if and (eq $service "api-gateway") $.Values.ingress.enabled }}
+    {{- range $.Values.ingress.hosts }}
+    - {{ .host | quote }}
+    {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}
