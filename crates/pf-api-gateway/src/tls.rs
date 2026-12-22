@@ -17,12 +17,11 @@
 //! **NIST 800-53 Rev 5:** SC-8 — Transmission Confidentiality,
 //! SC-13 — Cryptographic Protection, AC-17 — Remote Access
 
-use std::collections::HashMap;
 use std::io;
-use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use axum::serve::Listener;
@@ -50,6 +49,8 @@ use x509_parser::prelude::{AlgorithmIdentifier, FromDer, X509Certificate};
 use x509_parser::public_key::PublicKey;
 use x509_parser::signature_algorithm::SignatureAlgorithm as CertSignature;
 
+use crate::connections::PeerLimit;
+
 /// Smallest RSA key accepted in the server certificate, in bits.
 const MIN_RSA_BITS: usize = 3072;
 
@@ -57,7 +58,7 @@ const MIN_RSA_BITS: usize = 3072;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Handshakes in progress at once. Further clients wait to be accepted.
-const MAX_PENDING_HANDSHAKES: usize = 4096;
+pub(crate) const MAX_PENDING_HANDSHAKES: usize = 4096;
 
 /// Handshakes in progress at once from one address, unless it is a trusted
 /// proxy. More are closed at once.
@@ -379,7 +380,7 @@ pub fn server_config(store: Arc<CertificateStore>) -> Result<Arc<ServerConfig>, 
     Ok(Arc::new(config))
 }
 
-/// Accepts TLS connections for [`axum::serve`].
+/// Accepts TLS connections for [`serve`](crate::connections::serve).
 ///
 /// Handshakes run in their own tasks, with a time limit and a limit per client
 /// address, so slow or silent clients do not keep others from connecting.
@@ -419,56 +420,6 @@ impl TlsListener {
     }
 }
 
-/// Handshakes in progress per client address, so that one client cannot use up
-/// all of them. IPv6 clients are counted per /64.
-#[derive(Default)]
-struct PendingByPeer(Mutex<HashMap<IpAddr, usize>>);
-
-impl PendingByPeer {
-    /// Counts a handshake until the returned guard is dropped, or returns `None`
-    /// if the peer has too many.
-    fn enter(self: &Arc<Self>, peer: IpAddr) -> Option<PeerGuard> {
-        let key = match peer.to_canonical() {
-            IpAddr::V6(v6) => {
-                let [a, b, c, d, ..] = v6.segments();
-                Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0).into()
-            }
-            v4 @ IpAddr::V4(_) => v4,
-        };
-        let mut counts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let count = counts.entry(key).or_default();
-        if *count >= MAX_PENDING_PER_PEER {
-            return None;
-        }
-        *count += 1;
-        Some(PeerGuard {
-            pending: Arc::clone(self),
-            key,
-        })
-    }
-}
-
-struct PeerGuard {
-    pending: Arc<PendingByPeer>,
-    key: IpAddr,
-}
-
-impl Drop for PeerGuard {
-    fn drop(&mut self) {
-        let mut counts = self
-            .pending
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some(count) = counts.get_mut(&self.key) {
-            *count -= 1;
-            if *count == 0 {
-                counts.remove(&self.key);
-            }
-        }
-    }
-}
-
 async fn accept_loop(
     mut tcp: TcpListener,
     acceptor: TlsAcceptor,
@@ -476,7 +427,7 @@ async fn accept_loop(
     connections: mpsc::Sender<(TlsStream<TcpStream>, SocketAddr)>,
 ) {
     let slots = Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES));
-    let by_peer = Arc::new(PendingByPeer::default());
+    let by_peer = PeerLimit::new(MAX_PENDING_PER_PEER, trusted_proxies);
     let failed = Arc::new(AtomicU64::new(0));
     let mut summary = tokio::time::interval(SUMMARY_INTERVAL);
     loop {
@@ -498,13 +449,7 @@ async fn accept_loop(
             }
         };
 
-        // Clients behind a proxy share its address.
-        let ip = peer.ip().to_canonical();
-        let guard = if trusted_proxies.iter().any(|net| net.contains(&ip)) {
-            None
-        } else if let Some(guard) = by_peer.enter(ip) {
-            Some(guard)
-        } else {
+        let Some(guard) = by_peer.enter(peer.ip()) else {
             failed.fetch_add(1, Ordering::Relaxed);
             continue;
         };
@@ -604,20 +549,5 @@ mod tests {
         let pss_sha384 = b"\x30\x1c\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0a\
             \x30\x0f\xa0\x0d\x30\x0b\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x02";
         assert!(strong(pss_sha384));
-    }
-
-    #[test]
-    fn nist_sc5_handshakes_are_limited_per_client() {
-        // NIST 800-53 Rev 5: SC-5 — Denial-of-Service Protection
-        let pending = Arc::new(PendingByPeer::default());
-        let client = |s: &str| s.parse::<IpAddr>().unwrap();
-        let guards: Vec<_> = (0..MAX_PENDING_PER_PEER)
-            .map(|i| pending.enter(client(&format!("2001:db8::{i:x}"))).unwrap())
-            .collect();
-        assert!(pending.enter(client("2001:db8::ffff")).is_none());
-        assert!(pending.enter(client("2001:db8:0:1::1")).is_some());
-        assert!(pending.enter(client("192.0.2.1")).is_some());
-        drop(guards);
-        assert!(pending.0.lock().unwrap().is_empty());
     }
 }

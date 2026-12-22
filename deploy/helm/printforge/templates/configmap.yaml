@@ -60,6 +60,10 @@ data:
   PF_GW_RATE_LIMIT_PER_IP_RPS: {{ .Values.apiGateway.rateLimit.perIpRps | quote }}
   PF_GW_RATE_LIMIT_PER_IP_BURST: {{ .Values.apiGateway.rateLimit.perIpBurst | quote }}
   PF_GW_TRUSTED_PROXIES: {{ join "," .Values.apiGateway.trustedProxies | quote }}
+  PF_GW_HEADER_READ_TIMEOUT: {{ .Values.apiGateway.connections.headerReadTimeoutSecs | int64 | quote }}
+  PF_GW_IDLE_TIMEOUT: {{ .Values.apiGateway.connections.idleTimeoutSecs | int64 | quote }}
+  PF_GW_MAX_CONNECTIONS: {{ .Values.apiGateway.connections.max | int64 | quote }}
+  PF_GW_MAX_CONNECTIONS_PER_CLIENT: {{ .Values.apiGateway.connections.maxPerClient | int64 | quote }}
   # -- Cache Node settings
   PF_HEARTBEAT_INTERVAL_SECS: {{ .Values.cacheNode.heartbeat.intervalSecs | quote }}
   PF_HEARTBEAT_DDIL_THRESHOLD: {{ .Values.cacheNode.heartbeat.ddilThreshold | quote }}

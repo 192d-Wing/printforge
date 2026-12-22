@@ -6,12 +6,9 @@
 //! **NIST 800-53 Rev 5:** SC-8 — Transmission Confidentiality,
 //! AC-17 — Remote Access
 
-use std::future::{Future, IntoFuture};
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::serve::ListenerExt;
 use jsonwebtoken::DecodingKey;
 use pf_accounting::AccountingServiceImpl;
 use pf_accounting::pg_repo::PgAccountingRepository;
@@ -28,11 +25,12 @@ use pf_user_provisioning::DefaultUserService;
 use pf_user_provisioning::pg_repo::PgUserRepository;
 use sqlx::PgPool;
 use tokio::signal;
-use tokio::sync::{Notify, watch};
+use tokio::sync::watch;
 use tracing::{info, warn};
 
 use crate::background;
 use crate::config::GatewayConfig;
+use crate::connections;
 use crate::middleware::audit::AuditSink;
 use crate::router::build_router;
 use crate::tls::{CertificateStore, TlsListener, server_config};
@@ -231,8 +229,8 @@ fn load_certificate(
 ///
 /// # Errors
 ///
-/// Returns an error if the TLS certificate is missing or unacceptable, if the
-/// database is unreachable or not migrated, or if the server fails to bind or
+/// Returns an error if the TLS certificate is missing or unacceptable, if a
+/// connection limit is unusable, if the database is unreachable or not migrated, or if the server fails to bind or
 /// encounters a fatal I/O error during operation.
 ///
 /// # Panics
@@ -241,6 +239,10 @@ fn load_certificate(
 pub async fn run(config: GatewayConfig) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let shutdown_timeout = Duration::from_secs(config.shutdown_timeout_secs);
     let listen_addr = config.listen_addr;
+    let limits = config.connections;
+    limits.check()?;
+    #[cfg(unix)]
+    connections::raise_open_file_limit(&limits);
     let trusted_proxies = config.trusted_proxies.clone();
     let certificate = load_certificate(&config)?;
 
@@ -303,24 +305,33 @@ pub async fn run(config: GatewayConfig) -> Result<(), Box<dyn std::error::Error 
 
     let listener = tokio::net::TcpListener::bind(listen_addr).await?;
 
-    // The peer address feeds the rate limiter and the audit trail.
-    let service = app.into_make_service_with_connect_info::<SocketAddr>();
-    let draining = Arc::new(Notify::new());
+    let shutdown = shutdown_signal();
     if let Some(certificate) = certificate {
         let listener = TlsListener::new(
             listener,
             server_config(Arc::clone(&certificate))?,
-            trusted_proxies,
+            trusted_proxies.clone(),
         )?;
         background_handles.push(certificate.spawn_reload(shutdown_rx));
-        // `tap_io` is what lets axum pass on the peer address of a custom listener.
-        let server = axum::serve(listener.tap_io(|_| {}), service)
-            .with_graceful_shutdown(shutdown_signal(Arc::clone(&draining)));
-        drain(server.into_future(), &draining, shutdown_timeout).await?;
+        connections::serve(
+            listener,
+            app,
+            &limits,
+            trusted_proxies,
+            shutdown,
+            shutdown_timeout,
+        )
+        .await;
     } else {
-        let server = axum::serve(listener, service)
-            .with_graceful_shutdown(shutdown_signal(Arc::clone(&draining)));
-        drain(server.into_future(), &draining, shutdown_timeout).await?;
+        connections::serve(
+            listener,
+            app,
+            &limits,
+            trusted_proxies,
+            shutdown,
+            shutdown_timeout,
+        )
+        .await;
     }
 
     // Fan out shutdown to background tasks and await their tick completion.
@@ -369,28 +380,8 @@ async fn build_report_uploader(
     }))
 }
 
-/// Run `server` until it stops. Once `draining` is notified, requests in flight
-/// get `timeout` to finish, so that a stalled client cannot block shutdown.
-async fn drain(
-    server: impl Future<Output = std::io::Result<()>>,
-    draining: &Notify,
-    timeout: Duration,
-) -> std::io::Result<()> {
-    let expired = async {
-        draining.notified().await;
-        tokio::time::sleep(timeout).await;
-    };
-    tokio::select! {
-        result = server => result,
-        () = expired => {
-            warn!("closing connections that did not finish in time");
-            Ok(())
-        }
-    }
-}
-
-/// Wait for a shutdown signal (`SIGTERM` or `Ctrl+C`), then notify `draining`.
-async fn shutdown_signal(draining: Arc<Notify>) {
+/// Wait for a shutdown signal (`SIGTERM` or `Ctrl+C`).
+async fn shutdown_signal() {
     let ctrl_c = async {
         signal::ctrl_c()
             .await
@@ -412,8 +403,6 @@ async fn shutdown_signal(draining: Arc<Notify>) {
         () = ctrl_c => { info!("received Ctrl+C, initiating graceful shutdown"); },
         () = terminate => { info!("received SIGTERM, initiating graceful shutdown"); },
     }
-
-    draining.notify_one();
 }
 
 #[cfg(test)]
@@ -437,16 +426,6 @@ mod tests {
         assert!(load_certificate(&config).is_err());
         config.insecure_http = false;
         assert!(load_certificate(&config).is_err());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn stalled_requests_do_not_block_shutdown() {
-        let draining = Notify::new();
-        draining.notify_one();
-        let stalled = std::future::pending();
-        drain(stalled, &draining, Duration::from_secs(30))
-            .await
-            .unwrap();
     }
 
     #[test]
