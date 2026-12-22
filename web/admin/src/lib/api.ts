@@ -4,7 +4,7 @@
 // a streaming client (EventSource / WebSocket) later without rewriting
 // every caller.
 
-import { getToken } from './auth';
+import { endSession, getToken } from './auth.ts';
 import type {
   Alert,
   AlertListResponse,
@@ -43,6 +43,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, { ...init, headers });
   if (!response.ok) {
     const body = await response.text();
+    // Expired or withdrawn. A late answer must not end a newer session.
+    if (response.status === 401 && token && token === getToken()) endSession('expired');
     throw new ApiError(response.status, body);
   }
   // Some admin endpoints return an empty body (e.g., DELETE).
