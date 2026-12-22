@@ -89,21 +89,21 @@ mod tests {
     fn completed_job_past_ttl_is_eligible() {
         let completed_at = Utc::now() - ChronoDuration::hours(80);
         let job = make_job(JobStatus::Completed, Some(completed_at));
-        assert!(is_eligible_for_purge(&job, Duration::from_secs(72 * 3600)));
+        assert!(is_eligible_for_purge(&job, Duration::from_hours(72)));
     }
 
     #[test]
     fn completed_job_within_ttl_is_not_eligible() {
         let completed_at = Utc::now() - ChronoDuration::hours(1);
         let job = make_job(JobStatus::Completed, Some(completed_at));
-        assert!(!is_eligible_for_purge(&job, Duration::from_secs(72 * 3600)));
+        assert!(!is_eligible_for_purge(&job, Duration::from_hours(72)));
     }
 
     #[test]
     fn failed_job_past_ttl_is_eligible() {
         let completed_at = Utc::now() - ChronoDuration::hours(80);
         let job = make_job(JobStatus::Failed, Some(completed_at));
-        assert!(is_eligible_for_purge(&job, Duration::from_secs(72 * 3600)));
+        assert!(is_eligible_for_purge(&job, Duration::from_hours(72)));
     }
 
     #[test]
@@ -124,6 +124,6 @@ mod tests {
         // Defensive: if completed_at is None, use submitted_at
         let job = make_job(JobStatus::Completed, None);
         // submitted_at is 100 hours ago, TTL is 72 hours — should be eligible
-        assert!(is_eligible_for_purge(&job, Duration::from_secs(72 * 3600)));
+        assert!(is_eligible_for_purge(&job, Duration::from_hours(72)));
     }
 }

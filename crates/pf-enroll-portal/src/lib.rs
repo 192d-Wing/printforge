@@ -33,4 +33,4 @@ pub use enrollment::{EnrollmentOutcome, EnrollmentPhase, EnrollmentSession};
 pub use error::EnrollmentError;
 pub use idp_redirect::RedirectResult;
 pub use profile::{ColorMode, DuplexMode, UserPreferences, UserProfile};
-pub use routes::{portal_routes, EnrollState};
+pub use routes::{EnrollState, portal_routes};

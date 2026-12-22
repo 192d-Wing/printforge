@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn register_and_lookup_printer() {
-        let mut proxy = FleetProxy::new(Duration::from_secs(60));
+        let mut proxy = FleetProxy::new(Duration::from_mins(1));
         let printer = test_printer("PRN-0001", PrinterStatus::Online);
         let id = printer.id.clone();
         proxy.register_printer(printer);
@@ -214,7 +214,7 @@ mod tests {
 
     #[test]
     fn deregister_printer_removes_it() {
-        let mut proxy = FleetProxy::new(Duration::from_secs(60));
+        let mut proxy = FleetProxy::new(Duration::from_mins(1));
         let printer = test_printer("PRN-0001", PrinterStatus::Online);
         let id = printer.id.clone();
         proxy.register_printer(printer);
@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn update_printer_status() {
-        let mut proxy = FleetProxy::new(Duration::from_secs(60));
+        let mut proxy = FleetProxy::new(Duration::from_mins(1));
         let printer = test_printer("PRN-0001", PrinterStatus::Online);
         let id = printer.id.clone();
         proxy.register_printer(printer);
@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn summary_counts_correctly() {
-        let mut proxy = FleetProxy::new(Duration::from_secs(60));
+        let mut proxy = FleetProxy::new(Duration::from_mins(1));
         proxy.register_printer(test_printer("PRN-0001", PrinterStatus::Online));
         proxy.register_printer(test_printer("PRN-0002", PrinterStatus::Error));
         proxy.register_printer(test_printer("PRN-0003", PrinterStatus::Offline));
@@ -248,7 +248,7 @@ mod tests {
 
     #[test]
     fn low_supply_detection() {
-        let mut proxy = FleetProxy::new(Duration::from_secs(60));
+        let mut proxy = FleetProxy::new(Duration::from_mins(1));
         let mut printer = test_printer("PRN-0001", PrinterStatus::Online);
         printer.supplies = Some(SupplyLevel {
             toner_k: 5, // below threshold
@@ -264,7 +264,7 @@ mod tests {
 
     #[test]
     fn printers_with_status_filters() {
-        let mut proxy = FleetProxy::new(Duration::from_secs(60));
+        let mut proxy = FleetProxy::new(Duration::from_mins(1));
         proxy.register_printer(test_printer("PRN-0001", PrinterStatus::Online));
         proxy.register_printer(test_printer("PRN-0002", PrinterStatus::Online));
         proxy.register_printer(test_printer("PRN-0003", PrinterStatus::Offline));

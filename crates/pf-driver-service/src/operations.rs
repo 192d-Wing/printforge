@@ -345,14 +345,13 @@ mod tests {
     fn print_job_rejects_unsupported_format() {
         let mut request = build_print_job_request(b"data");
         // Change document-format to unsupported
-        if let Some(group) = request.attribute_groups.first_mut() {
-            if let Some(attr) = group
+        if let Some(group) = request.attribute_groups.first_mut()
+            && let Some(attr) = group
                 .attributes
                 .iter_mut()
                 .find(|a| a.name == "document-format")
-            {
-                attr.value = Bytes::from_static(b"application/postscript");
-            }
+        {
+            attr.value = Bytes::from_static(b"application/postscript");
         }
         let config = DriverServiceConfig::default();
         let err = handle_print_job(&request, &config).unwrap_err();

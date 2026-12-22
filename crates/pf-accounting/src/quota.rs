@@ -172,10 +172,10 @@ pub fn next_reset_date(today: NaiveDate, reset_day: u8) -> Result<NaiveDate, Acc
     let day = u32::from(reset_day);
 
     // Try this month first
-    if today.day() < day {
-        if let Some(date) = NaiveDate::from_ymd_opt(today.year(), today.month(), day) {
-            return Ok(date);
-        }
+    if today.day() < day
+        && let Some(date) = NaiveDate::from_ymd_opt(today.year(), today.month(), day)
+    {
+        return Ok(date);
     }
 
     // Otherwise, next month

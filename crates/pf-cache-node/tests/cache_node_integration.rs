@@ -13,7 +13,7 @@ use pf_cache_node::auth_cache::{AuthCache, CacheLookup, CachedOcspResponse};
 use pf_cache_node::config::{AuthCacheConfig, HeartbeatConfig};
 use pf_cache_node::error::DdilReason;
 use pf_cache_node::heartbeat::{HeartbeatMonitor, HeartbeatPayload};
-use pf_cache_node::mode::{validate_transition, ModeState, OperatingMode};
+use pf_cache_node::mode::{ModeState, OperatingMode, validate_transition};
 use pf_cache_node::nats_leaf::{LeafConnectionState, NatsLeafNode};
 use pf_cache_node::sync::{ClockOrdering, SyncDelta, SyncOutcome, VectorClock};
 use uuid::Uuid;
@@ -114,7 +114,10 @@ fn nist_ac3_ddil_to_degraded_is_rejected() {
 #[test]
 fn integration_connected_to_ddil_manual_override_allowed() {
     let result = validate_transition(OperatingMode::Connected, OperatingMode::Ddil);
-    assert!(result.is_ok(), "Connected -> DDIL (manual override) should be valid");
+    assert!(
+        result.is_ok(),
+        "Connected -> DDIL (manual override) should be valid"
+    );
 }
 
 /// All transitions are recorded in the audit trail.
@@ -234,11 +237,17 @@ fn integration_sync_concurrent_merge_central_wins() {
     };
 
     // Clocks are concurrent
-    assert_eq!(local_clock.compare(&central_clock), ClockOrdering::Concurrent);
+    assert_eq!(
+        local_clock.compare(&central_clock),
+        ClockOrdering::Concurrent
+    );
 
     // resolve_conflict returns SyncConflict error, indicating central wins
     let result = pf_cache_node::sync::resolve_conflict(&local_delta, &central_delta);
-    assert!(result.is_err(), "concurrent modifications should produce SyncConflict");
+    assert!(
+        result.is_err(),
+        "concurrent modifications should produce SyncConflict"
+    );
 }
 
 /// Merging two clocks takes the max of each node entry.
@@ -402,9 +411,12 @@ fn integration_nats_buffer_size_tracking_accurate() {
 fn integration_nats_buffer_replay_ordering_preserved() {
     let mut leaf = NatsLeafNode::new();
 
-    leaf.buffer_message("first".to_string(), b"1".to_vec()).unwrap();
-    leaf.buffer_message("second".to_string(), b"2".to_vec()).unwrap();
-    leaf.buffer_message("third".to_string(), b"3".to_vec()).unwrap();
+    leaf.buffer_message("first".to_string(), b"1".to_vec())
+        .unwrap();
+    leaf.buffer_message("second".to_string(), b"2".to_vec())
+        .unwrap();
+    leaf.buffer_message("third".to_string(), b"3".to_vec())
+        .unwrap();
 
     let messages = leaf.drain_buffer();
 
@@ -455,8 +467,10 @@ fn integration_nats_full_disconnect_reconnect_lifecycle() {
     assert_eq!(leaf.state(), LeafConnectionState::Disconnected);
 
     // Buffer messages while disconnected
-    leaf.buffer_message("queued.1".to_string(), b"data-1".to_vec()).unwrap();
-    leaf.buffer_message("queued.2".to_string(), b"data-2".to_vec()).unwrap();
+    leaf.buffer_message("queued.1".to_string(), b"data-1".to_vec())
+        .unwrap();
+    leaf.buffer_message("queued.2".to_string(), b"data-2".to_vec())
+        .unwrap();
 
     // Drain for replay
     let replayed = leaf.drain_buffer();
@@ -498,7 +512,7 @@ fn make_expired_ocsp(serial: &str) -> CachedOcspResponse {
 #[test]
 fn nist_ia5_2_cached_ocsp_response_returned_within_ttl() {
     let config = AuthCacheConfig {
-        ttl: Duration::from_secs(4 * 3600),
+        ttl: Duration::from_hours(4),
         max_entries: 100,
     };
     let mut cache = AuthCache::new(&config);
@@ -525,7 +539,7 @@ fn nist_ia5_2_cached_ocsp_response_returned_within_ttl() {
 #[test]
 fn nist_ia5_2_expired_cache_entry_triggers_refresh() {
     let config = AuthCacheConfig {
-        ttl: Duration::from_secs(4 * 3600),
+        ttl: Duration::from_hours(4),
         max_entries: 100,
     };
     let mut cache = AuthCache::new(&config);
@@ -548,7 +562,7 @@ fn nist_ia5_2_expired_cache_entry_triggers_refresh() {
 #[test]
 fn integration_auth_cache_miss_for_unknown_serial() {
     let config = AuthCacheConfig {
-        ttl: Duration::from_secs(3600),
+        ttl: Duration::from_hours(1),
         max_entries: 100,
     };
     let mut cache = AuthCache::new(&config);
@@ -562,7 +576,7 @@ fn integration_auth_cache_miss_for_unknown_serial() {
 #[test]
 fn integration_auth_cache_hit_rate_accuracy() {
     let config = AuthCacheConfig {
-        ttl: Duration::from_secs(3600),
+        ttl: Duration::from_hours(1),
         max_entries: 100,
     };
     let mut cache = AuthCache::new(&config);
@@ -586,7 +600,7 @@ fn integration_auth_cache_hit_rate_accuracy() {
 #[test]
 fn integration_auth_cache_capacity_enforcement() {
     let config = AuthCacheConfig {
-        ttl: Duration::from_secs(3600),
+        ttl: Duration::from_hours(1),
         max_entries: 2,
     };
     let mut cache = AuthCache::new(&config);

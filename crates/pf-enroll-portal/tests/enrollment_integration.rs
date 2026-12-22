@@ -11,25 +11,24 @@ use url::Url;
 
 use pf_common::identity::Edipi;
 use pf_enroll_portal::banner::{
-    build_banner_presentation, validate_acknowledgment, BannerAcknowledgment,
+    BannerAcknowledgment, build_banner_presentation, validate_acknowledgment,
 };
 use pf_enroll_portal::callback::{OidcCallbackParams, SamlCallbackParams};
 use pf_enroll_portal::config::{
-    BannerConfig, DriverHubConfig, Enclave, EnrollPortalConfig, OidcEnrollConfig,
-    SamlEnrollConfig,
+    BannerConfig, DriverHubConfig, Enclave, EnrollPortalConfig, OidcEnrollConfig, SamlEnrollConfig,
 };
 use pf_enroll_portal::driver_hub::{
-    build_download_links, find_package, Architecture, DriverPackage, OperatingSystem,
+    Architecture, DriverPackage, OperatingSystem, build_download_links, find_package,
 };
 use pf_enroll_portal::enrollment::{
-    mark_banner_acknowledged, mark_banner_displayed, mark_complete, mark_redirected,
-    start_enrollment, EnrollmentPhase,
+    EnrollmentPhase, mark_banner_acknowledged, mark_banner_displayed, mark_complete,
+    mark_redirected, start_enrollment,
 };
 use pf_enroll_portal::error::EnrollmentError;
-use pf_enroll_portal::idp_redirect::{initiate_redirect, RedirectResult};
+use pf_enroll_portal::idp_redirect::{RedirectResult, initiate_redirect};
 use pf_enroll_portal::profile::{
-    apply_preference_update, build_profile, validate_preference_update, ColorMode, DuplexMode,
-    PreferenceUpdate, UserPreferences, UserProfile,
+    ColorMode, DuplexMode, PreferenceUpdate, UserPreferences, UserProfile, apply_preference_update,
+    build_profile, validate_preference_update,
 };
 
 use std::path::PathBuf;
@@ -85,8 +84,7 @@ fn sample_packages() -> Vec<DriverPackage> {
             version: "1.0.0".to_string(),
             filename: "pf-driver-win-x64-1.0.0.msi".to_string(),
             size_bytes: 15_000_000,
-            sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-                .to_string(),
+            sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string(),
         },
         DriverPackage {
             id: "pf-driver-macos-arm64-1.0.0".to_string(),
@@ -96,8 +94,7 @@ fn sample_packages() -> Vec<DriverPackage> {
             version: "1.0.0".to_string(),
             filename: "pf-driver-macos-arm64-1.0.0.pkg".to_string(),
             size_bytes: 12_000_000,
-            sha256: "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592"
-                .to_string(),
+            sha256: "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592".to_string(),
         },
         DriverPackage {
             id: "pf-driver-linux-x64-1.0.0".to_string(),
@@ -107,8 +104,7 @@ fn sample_packages() -> Vec<DriverPackage> {
             version: "1.0.0".to_string(),
             filename: "pf-driver-linux-x64-1.0.0.deb".to_string(),
             size_bytes: 8_000_000,
-            sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
-                .to_string(),
+            sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08".to_string(),
         },
     ]
 }
@@ -257,10 +253,7 @@ fn integration_enrollment_state_machine_transitions() {
     // Redirecting -> Authenticating
     mark_redirected(&mut session, "state-csrf-token".to_string()).unwrap();
     assert_eq!(session.phase, EnrollmentPhase::Authenticating);
-    assert_eq!(
-        session.auth_request_id.as_deref(),
-        Some("state-csrf-token")
-    );
+    assert_eq!(session.auth_request_id.as_deref(), Some("state-csrf-token"));
 
     // Authenticating -> Complete
     mark_complete(&mut session).unwrap();

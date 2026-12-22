@@ -97,8 +97,7 @@ async fn shutdown_signal() {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Initialize centralized telemetry (JSON logging + optional OTLP export).
-    pf_common::telemetry::init_telemetry("pf-cache-node")
-        .expect("telemetry init");
+    pf_common::telemetry::init_telemetry("pf-cache-node").expect("telemetry init");
 
     let config = load_config()?;
 

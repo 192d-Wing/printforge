@@ -29,7 +29,6 @@ pub struct AppState {
     pub jwt_decoding_key: Option<Arc<DecodingKey>>,
 
     // -- Backend service handles ------------------------------------------------
-
     /// User provisioning service (object-safe).
     ///
     /// **NIST 800-53 Rev 5:** AC-2 — Account Management
@@ -135,16 +134,16 @@ pub async fn run(config: GatewayConfig) -> Result<(), Box<dyn std::error::Error 
     // service handle are no-ops when the handle is None.
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let mut background_handles: Vec<tokio::task::JoinHandle<()>> = Vec::new();
-    if let Some(alerts) = state.alert_service.clone() {
-        if let Some(handle) =
+    if let Some(alerts) = state.alert_service.clone()
+        && let Some(handle) =
             background::spawn_alert_retention(alerts, &state.config.background, shutdown_rx.clone())
-        {
-            background_handles.push(handle);
-        }
-    }
-    if let (Some(reports), Some(accounting)) =
-        (state.report_service.clone(), state.accounting_service.clone())
     {
+        background_handles.push(handle);
+    }
+    if let (Some(reports), Some(accounting)) = (
+        state.report_service.clone(),
+        state.accounting_service.clone(),
+    ) {
         let uploader = build_report_uploader(&state.config.reports).await;
         let ctx = crate::reports_generator::ReportContext {
             accounting,

@@ -26,11 +26,11 @@ use pf_api_gateway::router::build_router;
 use pf_api_gateway::server::AppState;
 use pf_common::identity::{Edipi, Role};
 use pf_common::job::CostCenter;
+use pf_user_provisioning::user::{ProvisioningSource, UserPreferences};
 use pf_user_provisioning::{
     DefaultUserService, InMemoryUserRepository, ProvisionedUser, UserRepository, UserService,
     UserStatus,
 };
-use pf_user_provisioning::user::{ProvisioningSource, UserPreferences};
 
 // ---------------------------------------------------------------------------
 // JWT helpers (same pattern as integration_auth.rs)
@@ -127,10 +127,7 @@ fn make_test_user(edipi_str: &str, name: &str, org: &str) -> ProvisionedUser {
 // ---------------------------------------------------------------------------
 
 /// Build a test `AppState` with a wired `UserService` and the given decoding key.
-fn wired_test_state_with_key(
-    user_svc: Option<Arc<dyn UserService>>,
-    dec: DecodingKey,
-) -> AppState {
+fn wired_test_state_with_key(user_svc: Option<Arc<dyn UserService>>, dec: DecodingKey) -> AppState {
     let config = GatewayConfig {
         jwt: JwtValidationConfig {
             issuer: "printforge".to_string(),
@@ -158,9 +155,21 @@ fn wired_test_state_with_key(
 fn mock_user_service() -> Arc<dyn UserService> {
     let repo = InMemoryUserRepository::new();
 
-    let alice = make_test_user("1234567890", "DOE.ALICE.A.1234567890", "Test Unit, Test Base AFB");
-    let bob = make_test_user("0987654321", "DOE.BOB.B.0987654321", "Test Unit, Test Base AFB");
-    let carol = make_test_user("1111111111", "DOE.CAROL.C.1111111111", "Test Unit 2, Test Base AFB");
+    let alice = make_test_user(
+        "1234567890",
+        "DOE.ALICE.A.1234567890",
+        "Test Unit, Test Base AFB",
+    );
+    let bob = make_test_user(
+        "0987654321",
+        "DOE.BOB.B.0987654321",
+        "Test Unit, Test Base AFB",
+    );
+    let carol = make_test_user(
+        "1111111111",
+        "DOE.CAROL.C.1111111111",
+        "Test Unit 2, Test Base AFB",
+    );
 
     repo.create(&alice).unwrap();
     repo.create(&bob).unwrap();
@@ -297,7 +306,7 @@ async fn wired_get_nonexistent_user_returns_404() {
 
     let token = issue_test_token(&enc, "1234567890", &["FleetAdmin"], 3600);
     let req = Request::builder()
-        .uri("/api/v1/users/9999999999")
+        .uri("/api/v1/users/0000000000")
         .header("Authorization", format!("Bearer {token}"))
         .body(Body::empty())
         .unwrap();

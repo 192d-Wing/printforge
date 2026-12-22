@@ -9,13 +9,11 @@
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use pf_auth::error::AuthError;
-use pf_auth::ocsp::{check_ocsp_status, OcspStatus};
-use pf_auth::crl::download_crl;
-use pf_auth::oidc::{
-    exchange_code, OidcCallback, OidcFlowState,
-};
 use pf_auth::config::OidcConfig;
+use pf_auth::crl::download_crl;
+use pf_auth::error::AuthError;
+use pf_auth::ocsp::{OcspStatus, check_ocsp_status};
+use pf_auth::oidc::{OidcCallback, OidcFlowState, exchange_code};
 
 use std::time::Duration;
 use url::Url;

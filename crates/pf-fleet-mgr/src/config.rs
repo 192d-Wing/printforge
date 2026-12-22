@@ -104,9 +104,9 @@ pub struct PollIntervals {
 impl Default for PollIntervals {
     fn default() -> Self {
         Self {
-            status: Duration::from_secs(60),
-            supply_levels: Duration::from_secs(300),
-            full_telemetry: Duration::from_secs(900),
+            status: Duration::from_mins(1),
+            supply_levels: Duration::from_mins(5),
+            full_telemetry: Duration::from_mins(15),
         }
     }
 }
@@ -330,9 +330,9 @@ mod tests {
     #[test]
     fn default_poll_intervals_match_spec() {
         let intervals = PollIntervals::default();
-        assert_eq!(intervals.status, Duration::from_secs(60));
-        assert_eq!(intervals.supply_levels, Duration::from_secs(300));
-        assert_eq!(intervals.full_telemetry, Duration::from_secs(900));
+        assert_eq!(intervals.status, Duration::from_mins(1));
+        assert_eq!(intervals.supply_levels, Duration::from_mins(5));
+        assert_eq!(intervals.full_telemetry, Duration::from_mins(15));
     }
 
     #[test]

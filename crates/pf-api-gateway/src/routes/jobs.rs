@@ -171,7 +171,9 @@ async fn submit_job(
     RequireAuth(identity): RequireAuth,
     Json(req): Json<SubmitJobRequest>,
 ) -> Result<Json<SubmitJobResponse>, ApiError> {
-    let svc = state.job_service.as_ref()
+    let svc = state
+        .job_service
+        .as_ref()
         .ok_or_else(|| ApiError::service_unavailable(Uuid::now_v7()))?;
 
     let cost_center = CostCenter::new(&req.cost_center_code, &req.cost_center_name)
@@ -191,14 +193,15 @@ async fn submit_job(
         page_count: None,
     };
 
-    let job = svc.submit_job(identity, svc_req).await.map_err(|e| {
-        match e {
+    let job = svc
+        .submit_job(identity, svc_req)
+        .await
+        .map_err(|e| match e {
             pf_job_queue::JobQueueError::Validation(_) => {
                 ApiError::bad_request(Uuid::now_v7(), e.to_string())
             }
             other => ApiError::internal(Uuid::now_v7(), other),
-        }
-    })?;
+        })?;
 
     Ok(Json(SubmitJobResponse {
         job_id: job.id,
@@ -219,12 +222,15 @@ async fn list_jobs(
     RequireAuth(identity): RequireAuth,
     Query(_params): Query<ListJobsQuery>,
 ) -> Result<Json<ListJobsResponse>, ApiError> {
-    let svc = state.job_service.as_ref()
+    let svc = state
+        .job_service
+        .as_ref()
         .ok_or_else(|| ApiError::service_unavailable(Uuid::now_v7()))?;
 
-    let summaries = svc.list_jobs(identity).await.map_err(|e| {
-        ApiError::internal(Uuid::now_v7(), e)
-    })?;
+    let summaries = svc
+        .list_jobs(identity)
+        .await
+        .map_err(|e| ApiError::internal(Uuid::now_v7(), e))?;
 
     let jobs = summaries
         .into_iter()
@@ -258,17 +264,17 @@ async fn get_job(
     let parsed_id = Uuid::parse_str(&id)
         .map_err(|_| ApiError::bad_request(Uuid::now_v7(), "invalid job ID format"))?;
 
-    let svc = state.job_service.as_ref()
+    let svc = state
+        .job_service
+        .as_ref()
         .ok_or_else(|| ApiError::service_unavailable(Uuid::now_v7()))?;
 
-    let job_id = JobId::new(parsed_id)
-        .map_err(|e| ApiError::bad_request(Uuid::now_v7(), e.to_string()))?;
-    let job = svc.get_job(identity, job_id).await.map_err(|e| {
-        match e {
-            pf_job_queue::JobQueueError::NotFound => ApiError::not_found(Uuid::now_v7()),
-            pf_job_queue::JobQueueError::Unauthorized => ApiError::forbidden(Uuid::now_v7()),
-            other => ApiError::internal(Uuid::now_v7(), other),
-        }
+    let job_id =
+        JobId::new(parsed_id).map_err(|e| ApiError::bad_request(Uuid::now_v7(), e.to_string()))?;
+    let job = svc.get_job(identity, job_id).await.map_err(|e| match e {
+        pf_job_queue::JobQueueError::NotFound => ApiError::not_found(Uuid::now_v7()),
+        pf_job_queue::JobQueueError::Unauthorized => ApiError::forbidden(Uuid::now_v7()),
+        other => ApiError::internal(Uuid::now_v7(), other),
     })?;
 
     Ok(Json(JobDetailResponse {
@@ -300,24 +306,27 @@ async fn release_job(
     let parsed_id = Uuid::parse_str(&id)
         .map_err(|_| ApiError::bad_request(Uuid::now_v7(), "invalid job ID format"))?;
 
-    let svc = state.job_service.as_ref()
+    let svc = state
+        .job_service
+        .as_ref()
         .ok_or_else(|| ApiError::service_unavailable(Uuid::now_v7()))?;
 
-    let job_id = JobId::new(parsed_id)
-        .map_err(|e| ApiError::bad_request(Uuid::now_v7(), e.to_string()))?;
+    let job_id =
+        JobId::new(parsed_id).map_err(|e| ApiError::bad_request(Uuid::now_v7(), e.to_string()))?;
     let printer_id = PrinterId::new(&req.printer_id)
         .map_err(|_| ApiError::bad_request(Uuid::now_v7(), "invalid printer ID format"))?;
 
-    let job = svc.release_job(identity, job_id, printer_id).await.map_err(|e| {
-        match e {
+    let job = svc
+        .release_job(identity, job_id, printer_id)
+        .await
+        .map_err(|e| match e {
             pf_job_queue::JobQueueError::NotFound => ApiError::not_found(Uuid::now_v7()),
             pf_job_queue::JobQueueError::Unauthorized => ApiError::forbidden(Uuid::now_v7()),
             pf_job_queue::JobQueueError::InvalidTransition { .. } => {
                 ApiError::bad_request(Uuid::now_v7(), e.to_string())
             }
             other => ApiError::internal(Uuid::now_v7(), other),
-        }
-    })?;
+        })?;
 
     Ok(Json(ReleaseJobResponse {
         job_id: job.id,
@@ -341,21 +350,23 @@ async fn cancel_job(
     let parsed_id = Uuid::parse_str(&id)
         .map_err(|_| ApiError::bad_request(Uuid::now_v7(), "invalid job ID format"))?;
 
-    let svc = state.job_service.as_ref()
+    let svc = state
+        .job_service
+        .as_ref()
         .ok_or_else(|| ApiError::service_unavailable(Uuid::now_v7()))?;
 
-    let job_id = JobId::new(parsed_id)
-        .map_err(|e| ApiError::bad_request(Uuid::now_v7(), e.to_string()))?;
-    svc.cancel_job(identity, job_id.clone()).await.map_err(|e| {
-        match e {
+    let job_id =
+        JobId::new(parsed_id).map_err(|e| ApiError::bad_request(Uuid::now_v7(), e.to_string()))?;
+    svc.cancel_job(identity, job_id.clone())
+        .await
+        .map_err(|e| match e {
             pf_job_queue::JobQueueError::NotFound => ApiError::not_found(Uuid::now_v7()),
             pf_job_queue::JobQueueError::Unauthorized => ApiError::forbidden(Uuid::now_v7()),
             pf_job_queue::JobQueueError::InvalidTransition { .. } => {
                 ApiError::bad_request(Uuid::now_v7(), e.to_string())
             }
             other => ApiError::internal(Uuid::now_v7(), other),
-        }
-    })?;
+        })?;
 
     Ok(Json(CancelJobResponse {
         job_id,

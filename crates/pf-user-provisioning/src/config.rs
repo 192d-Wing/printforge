@@ -81,7 +81,7 @@ pub struct ScimConfig {
 }
 
 fn default_sync_interval() -> Duration {
-    Duration::from_secs(3600)
+    Duration::from_hours(1)
 }
 
 const fn default_max_groups() -> usize {
@@ -135,7 +135,7 @@ mod tests {
     #[test]
     fn default_config_sync_interval_is_one_hour() {
         let config = ProvisioningConfig::default();
-        assert_eq!(config.sync_interval, Duration::from_secs(3600));
+        assert_eq!(config.sync_interval, Duration::from_hours(1));
     }
 
     #[test]

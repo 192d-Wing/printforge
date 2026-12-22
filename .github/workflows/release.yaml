@@ -23,6 +23,10 @@ jobs:
   ci-gate:
     name: CI Gate
     runs-on: ubuntu-latest
+    # The secrets context is not available in `if:`, so later jobs read these.
+    outputs:
+      has_cosign_key: ${{ steps.secrets.outputs.has_cosign_key }}
+      has_registry_login: ${{ steps.secrets.outputs.has_registry_login }}
     services:
       postgres:
         image: postgres:16
@@ -37,13 +41,22 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
+      - name: Detect optional secrets
+        id: secrets
+        env:
+          COSIGN_KEY: ${{ secrets.COSIGN_KEY }}
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+        run: |
+          echo "has_cosign_key=$([ -n "$COSIGN_KEY" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "has_registry_login=$([ -n "$REGISTRY_USERNAME" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.85.0"
+          toolchain: "1.95.0"
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
@@ -56,10 +69,7 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy
-        run: >
-          cargo clippy --workspace --all-targets --
-          -D warnings -W clippy::pedantic
-          -A clippy::module_name_repetitions
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Test
         run: cargo nextest run --workspace
@@ -121,11 +131,11 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Install cosign
-        if: ${{ secrets.COSIGN_KEY != '' }}
+        if: needs.ci-gate.outputs.has_cosign_key == 'true'
         uses: sigstore/cosign-installer@v3
 
       - name: Sign image with cosign
-        if: ${{ secrets.COSIGN_KEY != '' }}
+        if: needs.ci-gate.outputs.has_cosign_key == 'true'
         env:
           COSIGN_KEY: ${{ secrets.COSIGN_KEY }}
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
@@ -143,7 +153,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.85.0"
+          toolchain: "1.95.0"
 
       - uses: Swatinem/rust-cache@v2
 
@@ -167,9 +177,9 @@ jobs:
   # ─── Attach SBOM to container images ───────────────────────────────────────
   sbom-attach:
     name: Attach SBOM to Images
-    needs: [build-images, sbom]
+    needs: [ci-gate, build-images, sbom]
     runs-on: ubuntu-latest
-    if: ${{ secrets.COSIGN_KEY != '' }}
+    if: needs.ci-gate.outputs.has_cosign_key == 'true'
     strategy:
       matrix:
         service:
@@ -240,7 +250,7 @@ jobs:
           retention-days: 365
 
       - name: Push Helm chart to OCI registry
-        if: ${{ secrets.REGISTRY_USERNAME != '' }}
+        if: needs.ci-gate.outputs.has_registry_login == 'true'
         run: |
           echo "${{ secrets.REGISTRY_PASSWORD }}" | \
             helm registry login "${{ env.REGISTRY }}" \

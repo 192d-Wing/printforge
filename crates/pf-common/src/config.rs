@@ -82,9 +82,7 @@ impl DatabaseConfig {
         let database = env::var("PF_DB_NAME").unwrap_or_else(|_| "printforge".to_string());
         let username = env::var("PF_DB_USER").unwrap_or_else(|_| "printforge".to_string());
 
-        let password = env::var("PF_DB_PASSWORD")
-            .ok()
-            .map(SecretString::from);
+        let password = env::var("PF_DB_PASSWORD").ok().map(SecretString::from);
 
         let max_connections: u32 = env::var("PF_DB_MAX_CONNECTIONS")
             .unwrap_or_else(|_| "10".to_string())
@@ -137,8 +135,7 @@ impl NatsConfig {
     pub fn from_env() -> Result<Self, CommonError> {
         dotenvy::dotenv().ok();
 
-        let urls = env::var("PF_NATS_URL")
-            .unwrap_or_else(|_| "nats://localhost:4222".to_string());
+        let urls = env::var("PF_NATS_URL").unwrap_or_else(|_| "nats://localhost:4222".to_string());
 
         Ok(Self {
             urls,
@@ -181,7 +178,10 @@ mod tests {
         assert_eq!(cfg.port, DatabaseConfig::default().port);
         assert_eq!(cfg.database, DatabaseConfig::default().database);
         assert_eq!(cfg.username, DatabaseConfig::default().username);
-        assert_eq!(cfg.max_connections, DatabaseConfig::default().max_connections);
+        assert_eq!(
+            cfg.max_connections,
+            DatabaseConfig::default().max_connections
+        );
     }
 
     #[test]
@@ -194,7 +194,9 @@ mod tests {
     fn password_not_leaked_in_debug_output() {
         // Construct a DatabaseConfig with a known password directly.
         let cfg = DatabaseConfig {
-            password: Some(SecretString::from("super-secret-password-12345".to_string())),
+            password: Some(SecretString::from(
+                "super-secret-password-12345".to_string(),
+            )),
             ..DatabaseConfig::default()
         };
         let debug_str = format!("{cfg:?}");

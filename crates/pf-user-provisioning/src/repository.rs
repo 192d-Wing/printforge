@@ -204,9 +204,7 @@ impl UserRepository for InMemoryUserRepository {
                 Some(s) => u.status == s,
                 None => true,
             })
-            .filter(|u| {
-                filter.site_ids.is_empty() || filter.site_ids.contains(&u.site_id)
-            })
+            .filter(|u| filter.site_ids.is_empty() || filter.site_ids.contains(&u.site_id))
             .cloned()
             .collect();
 
@@ -262,7 +260,7 @@ mod tests {
     #[test]
     fn find_nonexistent_returns_none() {
         let repo = InMemoryUserRepository::new();
-        let edipi = Edipi::new("9999999999").unwrap();
+        let edipi = Edipi::new("0000000000").unwrap();
         let found = repo.find_by_edipi(&edipi).unwrap();
         assert!(found.is_none());
     }

@@ -203,9 +203,7 @@ pub async fn exchange_code(
     // Step 1: Validate state parameter (CSRF protection).
     if callback.state != flow_state.state {
         warn!("OIDC callback state mismatch — possible CSRF attack");
-        return Err(AuthError::OidcError(
-            "state parameter mismatch".to_string(),
-        ));
+        return Err(AuthError::OidcError("state parameter mismatch".to_string()));
     }
 
     // Step 2: Verify PKCE code verifier is present.
@@ -252,9 +250,9 @@ pub async fn exchange_code(
         .await
         .map_err(|e| AuthError::OidcError(format!("failed to parse token response: {e}")))?;
 
-    let id_token = token_response.id_token.ok_or_else(|| {
-        AuthError::OidcError("token response missing id_token".to_string())
-    })?;
+    let id_token = token_response
+        .id_token
+        .ok_or_else(|| AuthError::OidcError("token response missing id_token".to_string()))?;
 
     let tokens = OidcTokens {
         id_token: id_token.clone(),
@@ -267,13 +265,13 @@ pub async fn exchange_code(
     let claims = decode_id_token_claims(&id_token)?;
 
     // Step 6: Validate the nonce.
-    if let Some(ref nonce) = claims.nonce {
-        if *nonce != flow_state.nonce {
-            warn!("OIDC ID token nonce mismatch");
-            return Err(AuthError::OidcError(
-                "nonce mismatch in ID token".to_string(),
-            ));
-        }
+    if let Some(ref nonce) = claims.nonce
+        && *nonce != flow_state.nonce
+    {
+        warn!("OIDC ID token nonce mismatch");
+        return Err(AuthError::OidcError(
+            "nonce mismatch in ID token".to_string(),
+        ));
     }
 
     // Step 7: Extract the EDIPI from claims.
@@ -311,9 +309,8 @@ fn decode_id_token_claims(id_token: &str) -> Result<IdTokenClaims, AuthError> {
         AuthError::OidcError(format!("failed to base64-decode ID token payload: {e}"))
     })?;
 
-    serde_json::from_slice(&payload_bytes).map_err(|e| {
-        AuthError::OidcError(format!("failed to parse ID token claims: {e}"))
-    })
+    serde_json::from_slice(&payload_bytes)
+        .map_err(|e| AuthError::OidcError(format!("failed to parse ID token claims: {e}")))
 }
 
 /// Exchange step that accepts pre-parsed ID token claims.
@@ -337,9 +334,7 @@ pub fn exchange_code_with_claims(
     // Step 1: Validate state parameter (CSRF protection).
     if callback.state != flow_state.state {
         warn!("OIDC callback state mismatch — possible CSRF attack");
-        return Err(AuthError::OidcError(
-            "state parameter mismatch".to_string(),
-        ));
+        return Err(AuthError::OidcError("state parameter mismatch".to_string()));
     }
 
     // Step 2: Verify PKCE code verifier is present.
@@ -348,13 +343,13 @@ pub fn exchange_code_with_claims(
     })?;
 
     // Step 3: Validate the nonce if present in claims.
-    if let Some(ref nonce) = claims.nonce {
-        if *nonce != flow_state.nonce {
-            warn!("OIDC ID token nonce mismatch");
-            return Err(AuthError::OidcError(
-                "nonce mismatch in ID token".to_string(),
-            ));
-        }
+    if let Some(ref nonce) = claims.nonce
+        && *nonce != flow_state.nonce
+    {
+        warn!("OIDC ID token nonce mismatch");
+        return Err(AuthError::OidcError(
+            "nonce mismatch in ID token".to_string(),
+        ));
     }
 
     // Step 4: Extract the EDIPI from claims.
@@ -387,10 +382,10 @@ pub fn exchange_code_with_claims(
 /// Returns `AuthError::OidcError` if no valid EDIPI can be extracted.
 fn extract_edipi_from_claims(claims: &IdTokenClaims) -> Result<Edipi, AuthError> {
     // Try direct EDIPI claim first.
-    if let Some(ref edipi_str) = claims.edipi {
-        if let Ok(edipi) = Edipi::new(edipi_str) {
-            return Ok(edipi);
-        }
+    if let Some(ref edipi_str) = claims.edipi
+        && let Ok(edipi) = Edipi::new(edipi_str)
+    {
+        return Ok(edipi);
     }
 
     // Try preferred_username as DoD CN format.
@@ -434,8 +429,7 @@ fn map_groups_to_roles(groups: &[String]) -> Vec<Role> {
                 roles.push(Role::Auditor);
             }
         } else if let Some(site_id) = group.strip_prefix("PrintForge-SiteAdmin-") {
-            let site_role =
-                Role::SiteAdmin(pf_common::identity::SiteId(site_id.to_string()));
+            let site_role = Role::SiteAdmin(pf_common::identity::SiteId(site_id.to_string()));
             if !roles.contains(&site_role) {
                 roles.push(site_role);
             }
@@ -656,9 +650,9 @@ mod tests {
         assert!(roles.contains(&Role::User));
         assert!(roles.contains(&Role::FleetAdmin));
         assert!(roles.contains(&Role::Auditor));
-        assert!(roles.contains(&Role::SiteAdmin(
-            pf_common::identity::SiteId("TYNDALL".to_string())
-        )));
+        assert!(roles.contains(&Role::SiteAdmin(pf_common::identity::SiteId(
+            "TYNDALL".to_string()
+        ))));
         // "SomeOtherGroup" should not add any extra roles.
         assert_eq!(roles.len(), 4);
     }

@@ -13,14 +13,16 @@ use pf_common::audit::EventKind;
 use pf_common::fleet::{PrinterId, PrinterModel, PrinterStatus, SupplyLevel};
 
 use pf_fleet_mgr::alerting::{
-    evaluate_health_alerts, evaluate_supply_alerts, AlertCategory, AlertSeverity,
+    AlertCategory, AlertSeverity, evaluate_health_alerts, evaluate_supply_alerts,
 };
 use pf_fleet_mgr::config::{AlertThresholds, SubnetConfig};
 use pf_fleet_mgr::discovery::{
     DiscoveredPrinter, DiscoveryMethod, DiscoveryScanRequest, DiscoveryScanResult, PrinterLocation,
     StigViolation,
 };
-use pf_fleet_mgr::health::{compute_health_score, HealthBreakdown, HealthInput, HealthScore, HealthWeights};
+use pf_fleet_mgr::health::{
+    HealthBreakdown, HealthInput, HealthScore, HealthWeights, compute_health_score,
+};
 use pf_fleet_mgr::inventory::{FleetSummary, PrinterQuery, PrinterRecord, PrinterUpdate};
 use pf_fleet_mgr::snmp::{
     SnmpAuthProtocol, SnmpPollRequest, SnmpPollType, SnmpPrivacyProtocol, SnmpSecurityLevel,
@@ -381,9 +383,7 @@ fn integration_discovery_result_with_stig_violation() {
     };
 
     assert_eq!(result.stig_violations.len(), 1);
-    assert!(result.stig_violations[0]
-        .description
-        .contains("SNMPv1"));
+    assert!(result.stig_violations[0].description.contains("SNMPv1"));
 }
 
 #[test]
@@ -498,7 +498,10 @@ fn integration_fleet_summary_construction() {
     };
 
     assert_eq!(
-        summary.online_count + summary.offline_count + summary.error_count + summary.maintenance_count,
+        summary.online_count
+            + summary.offline_count
+            + summary.error_count
+            + summary.maintenance_count,
         150
     );
 }
@@ -561,7 +564,7 @@ fn integration_snmpv3_status_response_construction() {
         printer_id: test_printer_id(),
         status: PrinterStatus::Online,
         hr_printer_status: 3, // idle
-        hr_device_status: 2, // running
+        hr_device_status: 2,  // running
         error_conditions: vec![],
         collected_at: Utc::now(),
     };

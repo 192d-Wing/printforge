@@ -29,13 +29,11 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::banner::{build_banner_presentation, BannerPresentation};
+use crate::banner::{BannerPresentation, build_banner_presentation};
 use crate::config::EnrollPortalConfig;
-use crate::driver_hub::{
-    build_download_links, DriverDownloadLink, DriverPackage, OperatingSystem,
-};
+use crate::driver_hub::{DriverDownloadLink, DriverPackage, OperatingSystem, build_download_links};
 use crate::error::EnrollmentError;
-use crate::idp_redirect::{initiate_redirect, RedirectResult};
+use crate::idp_redirect::{RedirectResult, initiate_redirect};
 
 /// Shared state for the enrollment portal router.
 #[derive(Clone)]
@@ -120,10 +118,7 @@ async fn get_drivers(
         .as_deref()
         .and_then(OperatingSystem::from_user_agent);
     let links = build_download_links(&state.config.driver_hub, &state.packages, detected_os)?;
-    Ok(Json(DriversResponse {
-        detected_os,
-        links,
-    }))
+    Ok(Json(DriversResponse { detected_os, links }))
 }
 
 /// Response body for `GET /idp/redirect`. Returned as `JSON` so the SPA can
@@ -172,10 +167,9 @@ impl axum::response::IntoResponse for EnrollmentError {
     fn into_response(self) -> axum::response::Response {
         use axum::http::StatusCode;
         let (status, body) = match &self {
-            EnrollmentError::BannerNotAcknowledged => (
-                StatusCode::BAD_REQUEST,
-                "banner acknowledgment required",
-            ),
+            EnrollmentError::BannerNotAcknowledged => {
+                (StatusCode::BAD_REQUEST, "banner acknowledgment required")
+            }
             EnrollmentError::DriverNotFound { .. } => (StatusCode::NOT_FOUND, "driver not found"),
             EnrollmentError::EnclaveConfigInvalid(_) => (
                 StatusCode::SERVICE_UNAVAILABLE,

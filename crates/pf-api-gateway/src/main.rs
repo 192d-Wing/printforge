@@ -14,8 +14,7 @@ use pf_api_gateway::GatewayConfig;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Initialize centralized telemetry (JSON logging + optional OTLP export).
-    pf_common::telemetry::init_telemetry("pf-api-gateway")
-        .expect("telemetry init");
+    pf_common::telemetry::init_telemetry("pf-api-gateway").expect("telemetry init");
 
     info!(
         version = env!("CARGO_PKG_VERSION"),

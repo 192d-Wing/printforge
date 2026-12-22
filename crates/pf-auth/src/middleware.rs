@@ -147,7 +147,11 @@ fn validate_and_extract(
         AuthRejection::InvalidToken
     })?;
 
-    let roles: Vec<Role> = claims.roles.iter().filter_map(|s| parse_role_str(s)).collect();
+    let roles: Vec<Role> = claims
+        .roles
+        .iter()
+        .filter_map(|s| parse_role_str(s))
+        .collect();
 
     if roles.is_empty() {
         tracing::warn!("JWT contains no valid roles");

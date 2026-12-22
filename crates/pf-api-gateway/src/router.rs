@@ -50,8 +50,7 @@ pub fn build_router(state: AppState) -> Router {
     // AppState.enroll is None so the endpoints 404 rather than serve
     // half-baked responses.
     if let Some(enroll_state) = state.enroll.clone() {
-        let enroll =
-            pf_enroll_portal::routes::portal_routes().with_state(enroll_state);
+        let enroll = pf_enroll_portal::routes::portal_routes().with_state(enroll_state);
         public = public.nest("/enroll", enroll);
     }
 

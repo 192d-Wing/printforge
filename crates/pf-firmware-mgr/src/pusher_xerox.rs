@@ -155,10 +155,7 @@ impl XeroxFirmwarePusher {
     /// # Errors
     ///
     /// Returns [`FirmwareError::DeploymentFailed`] if the device cannot be reached.
-    pub fn get_current_version(
-        &self,
-        printer_id: &PrinterId,
-    ) -> Result<String, FirmwareError> {
+    pub fn get_current_version(&self, printer_id: &PrinterId) -> Result<String, FirmwareError> {
         let url = self.management_url(printer_id, XEROX_FIRMWARE_VERSION_PATH)?;
         tracing::info!(
             vendor = "Xerox",
@@ -210,17 +207,12 @@ impl FirmwarePusher for XeroxFirmwarePusher {
             printer_id: printer_id.clone(),
             artifact_ref: artifact.clone(),
             success: true,
-            status_message: format!(
-                "Xerox CentreWare firmware push completed (stubbed) to {url}"
-            ),
+            status_message: format!("Xerox CentreWare firmware push completed (stubbed) to {url}"),
             duration_secs: duration.as_secs(),
         })
     }
 
-    async fn check_reachability(
-        &self,
-        printer_id: &PrinterId,
-    ) -> Result<bool, FirmwareError> {
+    async fn check_reachability(&self, printer_id: &PrinterId) -> Result<bool, FirmwareError> {
         let url = self.management_url(printer_id, XEROX_STATUS_PATH)?;
 
         tracing::info!(
@@ -328,10 +320,7 @@ mod tests {
 
     #[test]
     fn xerox_error_code_maps_correctly() {
-        assert_eq!(
-            XeroxErrorCode::from_status(503),
-            XeroxErrorCode::DeviceBusy
-        );
+        assert_eq!(XeroxErrorCode::from_status(503), XeroxErrorCode::DeviceBusy);
         assert_eq!(
             XeroxErrorCode::from_status(401),
             XeroxErrorCode::AuthenticationFailed

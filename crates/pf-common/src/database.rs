@@ -7,8 +7,8 @@
 //! that connect to `PostgreSQL`.
 
 use secrecy::ExposeSecret;
-use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
 use tracing::info;
 
 use crate::config::DatabaseConfig;

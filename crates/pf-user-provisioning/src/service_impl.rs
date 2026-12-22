@@ -231,7 +231,7 @@ mod tests {
     fn get_nonexistent_user_returns_error() {
         let svc = service_with_users(&[]);
 
-        let edipi = Edipi::new("9999999999").unwrap();
+        let edipi = Edipi::new("0000000000").unwrap();
         let result = svc.get_user(&edipi);
         assert!(matches!(
             result,
@@ -260,7 +260,7 @@ mod tests {
     fn update_roles_nonexistent_user_returns_error() {
         let svc = service_with_users(&[]);
 
-        let edipi = Edipi::new("9999999999").unwrap();
+        let edipi = Edipi::new("0000000000").unwrap();
         let result = svc.update_roles(&edipi, vec![Role::User]);
         assert!(matches!(
             result,
@@ -286,7 +286,7 @@ mod tests {
     fn suspend_nonexistent_user_returns_error() {
         let svc = service_with_users(&[]);
 
-        let edipi = Edipi::new("9999999999").unwrap();
+        let edipi = Edipi::new("0000000000").unwrap();
         let result = svc.suspend_user(&edipi);
         assert!(matches!(
             result,

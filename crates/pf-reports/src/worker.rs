@@ -179,9 +179,8 @@ mod tests {
             Arc::new(ReportServiceImpl::new(InMemoryReportRepository::new()));
         let enqueued = svc.enqueue(sample_request()).await.unwrap();
 
-        let generator: GeneratorFn = Arc::new(|_record| {
-            Box::pin(async move { Err("database timeout".to_string()) })
-        });
+        let generator: GeneratorFn =
+            Arc::new(|_record| Box::pin(async move { Err("database timeout".to_string()) }));
         let worker = ReportWorker::new(Arc::clone(&svc), generator);
 
         worker.run_one().await.unwrap();

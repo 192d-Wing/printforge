@@ -23,7 +23,6 @@ sqlx = { workspace = true }
 async-nats = { workspace = true }
 bytes = { workspace = true }
 rustls = { workspace = true }
-rustls-pemfile = { workspace = true }
 futures-util = { workspace = true }
 
 [dev-dependencies]

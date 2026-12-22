@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn suspend_nonexistent_user_fails() {
         let repo = InMemoryUserRepository::new();
-        let edipi = Edipi::new("9999999999").unwrap();
+        let edipi = Edipi::new("0000000000").unwrap();
         let result = suspend_user(&repo, &edipi);
         assert!(matches!(
             result,
@@ -193,7 +193,7 @@ mod tests {
     #[test]
     fn reactivate_nonexistent_user_fails() {
         let repo = InMemoryUserRepository::new();
-        let edipi = Edipi::new("9999999999").unwrap();
+        let edipi = Edipi::new("0000000000").unwrap();
         let result = reactivate_user(&repo, &edipi);
         assert!(matches!(
             result,

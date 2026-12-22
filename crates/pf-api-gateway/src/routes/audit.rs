@@ -134,7 +134,9 @@ async fn list_audit_events(
         return Err(ApiError::forbidden(Uuid::now_v7()));
     }
 
-    let svc = state.audit_service.as_ref()
+    let svc = state
+        .audit_service
+        .as_ref()
         .ok_or_else(|| ApiError::service_unavailable(Uuid::now_v7()))?;
 
     let query = pf_audit::AuditQuery {
@@ -145,13 +147,11 @@ async fn list_audit_events(
         ..Default::default()
     };
 
-    let (events, total) = svc.query_events(query).await.map_err(|e| {
-        match e {
-            pf_audit::AuditError::InvalidQuery { .. } => {
-                ApiError::bad_request(Uuid::now_v7(), e.to_string())
-            }
-            other => ApiError::internal(Uuid::now_v7(), other),
+    let (events, total) = svc.query_events(query).await.map_err(|e| match e {
+        pf_audit::AuditError::InvalidQuery { .. } => {
+            ApiError::bad_request(Uuid::now_v7(), e.to_string())
         }
+        other => ApiError::internal(Uuid::now_v7(), other),
     })?;
 
     let summaries = events
@@ -189,7 +189,9 @@ async fn export_nist_evidence(
         return Err(ApiError::forbidden(Uuid::now_v7()));
     }
 
-    let svc = state.audit_service.as_ref()
+    let svc = state
+        .audit_service
+        .as_ref()
         .ok_or_else(|| ApiError::service_unavailable(Uuid::now_v7()))?;
 
     let now = Utc::now();
@@ -197,16 +199,18 @@ async fn export_nist_evidence(
     let from = params.from.unwrap_or(now - chrono::Duration::days(30));
     let to = params.to.unwrap_or(now);
 
-    let report = svc.export_nist_evidence(control_family.to_string(), from, to).await.map_err(|e| {
-        match e {
+    let report = svc
+        .export_nist_evidence(control_family.to_string(), from, to)
+        .await
+        .map_err(|e| match e {
             pf_audit::AuditError::InvalidQuery { .. } => {
                 ApiError::bad_request(Uuid::now_v7(), e.to_string())
             }
             other => ApiError::internal(Uuid::now_v7(), other),
-        }
-    })?;
+        })?;
 
-    let controls = report.artifacts
+    let controls = report
+        .artifacts
         .into_iter()
         .map(|a| NistEvidenceRecord {
             control_id: a.control_id,

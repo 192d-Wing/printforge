@@ -111,10 +111,7 @@ impl HpFirmwarePusher {
     /// # Errors
     ///
     /// Returns [`FirmwareError::DeploymentFailed`] if the device cannot be reached.
-    pub fn get_current_version(
-        &self,
-        printer_id: &PrinterId,
-    ) -> Result<String, FirmwareError> {
+    pub fn get_current_version(&self, printer_id: &PrinterId) -> Result<String, FirmwareError> {
         let url = self.management_url(printer_id, HP_FIRMWARE_VERSION_PATH)?;
         tracing::info!(
             vendor = "HP",
@@ -171,10 +168,7 @@ impl FirmwarePusher for HpFirmwarePusher {
         })
     }
 
-    async fn check_reachability(
-        &self,
-        printer_id: &PrinterId,
-    ) -> Result<bool, FirmwareError> {
+    async fn check_reachability(&self, printer_id: &PrinterId) -> Result<bool, FirmwareError> {
         let url = self.management_url(printer_id, HP_STATUS_PATH)?;
 
         tracing::info!(

@@ -226,10 +226,7 @@ mod tests {
             "agreement_id": "KM-AGREE-001"
         });
         let cfg: KonicaMinoltaConfig = serde_json::from_value(json).unwrap();
-        assert_eq!(
-            cfg.base_url,
-            "https://api.konicaminolta.example.com/ops/v1"
-        );
+        assert_eq!(cfg.base_url, "https://api.konicaminolta.example.com/ops/v1");
         assert_eq!(cfg.agreement_id, "KM-AGREE-001");
     }
 
@@ -279,10 +276,8 @@ mod tests {
 
     #[test]
     fn km_part_number_mapping_for_known_model() {
-        let part = KonicaMinoltaSupplyClient::map_part_number(
-            "bizhub C258",
-            &ConsumableKind::TonerYellow,
-        );
+        let part =
+            KonicaMinoltaSupplyClient::map_part_number("bizhub C258", &ConsumableKind::TonerYellow);
         assert_eq!(part, Some("TN324Y"));
     }
 

@@ -99,10 +99,7 @@ pub trait AlertRepository: Send + Sync {
     /// # Errors
     ///
     /// Returns [`FleetError::Repository`] on persistence failure.
-    fn insert(
-        &self,
-        alert: &StoredAlert,
-    ) -> impl Future<Output = Result<(), FleetError>> + Send;
+    fn insert(&self, alert: &StoredAlert) -> impl Future<Output = Result<(), FleetError>> + Send;
 
     /// List alerts, newest first, paginated and optionally scoped to a set
     /// of installations via the `site_id` column. An empty `installations`
@@ -128,10 +125,7 @@ pub trait AlertRepository: Send + Sync {
     /// Returns [`FleetError::PrinterNotFound`] if no alert exists with the
     /// given ID. (Reuses the not-found variant; see module docs.)
     /// Returns [`FleetError::Repository`] on persistence failure.
-    fn get_by_id(
-        &self,
-        id: Uuid,
-    ) -> impl Future<Output = Result<StoredAlert, FleetError>> + Send;
+    fn get_by_id(&self, id: Uuid) -> impl Future<Output = Result<StoredAlert, FleetError>> + Send;
 
     /// Transition an alert from `Active` to `Acknowledged`, recording the
     /// acknowledging admin's EDIPI and the timestamp.
@@ -235,7 +229,8 @@ impl<R: AlertRepository + 'static> AlertService for AlertServiceImpl<R> {
         state_filter: Option<AlertState>,
         limit: u32,
         offset: u32,
-    ) -> Pin<Box<dyn Future<Output = Result<(Vec<StoredAlert>, u64), FleetError>> + Send + '_>> {
+    ) -> Pin<Box<dyn Future<Output = Result<(Vec<StoredAlert>, u64), FleetError>> + Send + '_>>
+    {
         Box::pin(async move {
             self.repo
                 .list_scoped(&installations, state_filter, limit, offset)
@@ -312,7 +307,7 @@ mod in_memory {
                 .filter(|a| state_filter.is_none_or(|s| a.state == s))
                 .cloned()
                 .collect();
-            matches.sort_by(|a, b| b.generated_at.cmp(&a.generated_at));
+            matches.sort_by_key(|a| std::cmp::Reverse(a.generated_at));
             let total = matches.len() as u64;
             let page = matches
                 .into_iter()
@@ -327,11 +322,7 @@ mod in_memory {
             map.get(&id).cloned().ok_or(FleetError::PrinterNotFound)
         }
 
-        async fn acknowledge(
-            &self,
-            id: Uuid,
-            by_edipi: &str,
-        ) -> Result<StoredAlert, FleetError> {
+        async fn acknowledge(&self, id: Uuid, by_edipi: &str) -> Result<StoredAlert, FleetError> {
             let mut map = self.alerts.lock().unwrap();
             let alert = map.get_mut(&id).ok_or(FleetError::PrinterNotFound)?;
             alert.state = AlertState::Acknowledged;
@@ -348,8 +339,7 @@ mod in_memory {
             let to_delete: Vec<Uuid> = map
                 .values()
                 .filter(|a| {
-                    a.state == AlertState::Resolved
-                        && a.resolved_at.is_some_and(|ts| ts < cutoff)
+                    a.state == AlertState::Resolved && a.resolved_at.is_some_and(|ts| ts < cutoff)
                 })
                 .map(|a| a.id)
                 .collect();
@@ -392,8 +382,12 @@ mod tests {
         // NIST 800-53 Rev 5: AC-3 — Access Enforcement
         // Evidence: a site admin sees only their sites' alerts.
         let repo = InMemoryAlertRepository::new();
-        repo.insert(&sample("langley", AlertState::Active)).await.unwrap();
-        repo.insert(&sample("ramstein", AlertState::Active)).await.unwrap();
+        repo.insert(&sample("langley", AlertState::Active))
+            .await
+            .unwrap();
+        repo.insert(&sample("ramstein", AlertState::Active))
+            .await
+            .unwrap();
         let svc = AlertServiceImpl::new(repo);
 
         let (page, total) = svc
@@ -408,8 +402,12 @@ mod tests {
     #[tokio::test]
     async fn list_scoped_state_filter_excludes_acknowledged() {
         let repo = InMemoryAlertRepository::new();
-        repo.insert(&sample("langley", AlertState::Active)).await.unwrap();
-        repo.insert(&sample("langley", AlertState::Acknowledged)).await.unwrap();
+        repo.insert(&sample("langley", AlertState::Active))
+            .await
+            .unwrap();
+        repo.insert(&sample("langley", AlertState::Acknowledged))
+            .await
+            .unwrap();
         let svc = AlertServiceImpl::new(repo);
 
         let (page, total) = svc

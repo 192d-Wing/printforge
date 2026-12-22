@@ -120,7 +120,9 @@ async fn list_printers(
     RequireAuth(_identity): RequireAuth,
     Query(params): Query<ListPrintersQuery>,
 ) -> Result<Json<ListPrintersResponse>, ApiError> {
-    let svc = state.fleet_service.as_ref()
+    let svc = state
+        .fleet_service
+        .as_ref()
         .ok_or_else(|| ApiError::service_unavailable(Uuid::now_v7()))?;
 
     let filter = pf_fleet_mgr::PrinterQuery {
@@ -132,9 +134,10 @@ async fn list_printers(
     let limit = params.limit.unwrap_or(50);
     let offset = params.offset.unwrap_or(0);
 
-    let (summaries, total) = svc.list_printers(filter, limit, offset).await.map_err(|e| {
-        ApiError::internal(Uuid::now_v7(), e)
-    })?;
+    let (summaries, total) = svc
+        .list_printers(filter, limit, offset)
+        .await
+        .map_err(|e| ApiError::internal(Uuid::now_v7(), e))?;
 
     let printers = summaries
         .into_iter()
@@ -147,10 +150,7 @@ async fn list_printers(
         })
         .collect();
 
-    Ok(Json(ListPrintersResponse {
-        printers,
-        total,
-    }))
+    Ok(Json(ListPrintersResponse { printers, total }))
 }
 
 /// Get detailed information for a specific printer.
@@ -168,14 +168,14 @@ async fn get_printer(
     let printer_id = PrinterId::new(&id)
         .map_err(|_| ApiError::bad_request(Uuid::now_v7(), "invalid printer ID format"))?;
 
-    let svc = state.fleet_service.as_ref()
+    let svc = state
+        .fleet_service
+        .as_ref()
         .ok_or_else(|| ApiError::service_unavailable(Uuid::now_v7()))?;
 
-    let detail = svc.get_printer(printer_id).await.map_err(|e| {
-        match e {
-            pf_fleet_mgr::FleetError::PrinterNotFound => ApiError::not_found(Uuid::now_v7()),
-            other => ApiError::internal(Uuid::now_v7(), other),
-        }
+    let detail = svc.get_printer(printer_id).await.map_err(|e| match e {
+        pf_fleet_mgr::FleetError::PrinterNotFound => ApiError::not_found(Uuid::now_v7()),
+        other => ApiError::internal(Uuid::now_v7(), other),
     })?;
 
     Ok(Json(PrinterDetailResponse {
@@ -183,7 +183,10 @@ async fn get_printer(
         model: detail.model,
         status: detail.status,
         site: detail.location.installation.clone(),
-        location: format!("{}, Room {}", detail.location.building, detail.location.room),
+        location: format!(
+            "{}, Room {}",
+            detail.location.building, detail.location.room
+        ),
         ip_address: detail.ip_address.to_string(),
         supplies: detail.supply_levels.unwrap_or_else(stub_supply_levels),
     }))
@@ -204,15 +207,18 @@ async fn get_printer_status(
     let printer_id = PrinterId::new(&id)
         .map_err(|_| ApiError::bad_request(Uuid::now_v7(), "invalid printer ID format"))?;
 
-    let svc = state.fleet_service.as_ref()
+    let svc = state
+        .fleet_service
+        .as_ref()
         .ok_or_else(|| ApiError::service_unavailable(Uuid::now_v7()))?;
 
-    let status_info = svc.get_printer_status(printer_id).await.map_err(|e| {
-        match e {
+    let status_info = svc
+        .get_printer_status(printer_id)
+        .await
+        .map_err(|e| match e {
             pf_fleet_mgr::FleetError::PrinterNotFound => ApiError::not_found(Uuid::now_v7()),
             other => ApiError::internal(Uuid::now_v7(), other),
-        }
-    })?;
+        })?;
 
     Ok(Json(PrinterStatusResponse {
         id: status_info.id,

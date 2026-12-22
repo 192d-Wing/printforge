@@ -68,8 +68,7 @@ fn build_test_pki() -> (
 ) {
     let (root_cert, root_kp) = build_root_ca("Test Root CA");
     let (int_cert, int_kp) = build_intermediate_ca("Test Intermediate CA", &root_cert, &root_kp);
-    let (leaf_cert, leaf_kp) =
-        build_leaf("DOE.JOHN.Q.1234567890", &int_cert, &int_kp);
+    let (leaf_cert, leaf_kp) = build_leaf("DOE.JOHN.Q.1234567890", &int_cert, &int_kp);
     (root_cert, root_kp, int_cert, int_kp, leaf_cert, leaf_kp)
 }
 

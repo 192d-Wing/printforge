@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.85.0"
+          toolchain: "1.95.0"
           components: rustfmt
       - run: cargo fmt --all -- --check
 
@@ -47,13 +47,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.85.0"
+          toolchain: "1.95.0"
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: >
-          cargo clippy --workspace --all-targets --
-          -D warnings -W clippy::pedantic
-          -A clippy::module_name_repetitions
+      # Pedantic lints and their exceptions come from [workspace.lints] in
+      # Cargo.toml; passing -W clippy::pedantic here would override them.
+      - run: cargo clippy --workspace --all-targets -- -D warnings
 
   # ─── Test ─────────────────────────────────────────────────────────────────
   test:
@@ -76,7 +75,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.85.0"
+          toolchain: "1.95.0"
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@nextest
       - name: Run tests
@@ -92,7 +91,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.85.0"
+          toolchain: "1.95.0"
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@cargo-deny
       - name: Run cargo deny
@@ -106,7 +105,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.85.0"
+          toolchain: "1.95.0"
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@cargo-audit
       - name: Run cargo audit
@@ -154,9 +153,11 @@ jobs:
 
           # Check for private key material
           if grep -rn --include="*.rs" --include="*.toml" --include="*.yaml" \
-            -E '-----BEGIN (RSA |EC )?PRIVATE KEY-----' \
+            -E -e '-----BEGIN (RSA |EC )?PRIVATE KEY-----' \
             --exclude-dir=target --exclude-dir=.git . \
-            | grep -v "tests/fixtures"; then
+            | grep -v "tests/fixtures" \
+            | grep -v "ci.yaml" \
+            | grep -vF -e '-----BEGIN PRIVATE KEY-----\n{}\n'; then
             echo "::error::Private key material found in source files"
             FOUND=1
           fi
@@ -176,7 +177,8 @@ jobs:
           # Check for AWS-style keys
           if grep -rn --include="*.rs" --include="*.toml" --include="*.yaml" \
             -E '(AKIA[0-9A-Z]{16}|aws_secret_access_key)' \
-            --exclude-dir=target --exclude-dir=.git .; then
+            --exclude-dir=target --exclude-dir=.git . \
+            | grep -v "ci.yaml"; then
             echo "::error::AWS credentials found in source files"
             FOUND=1
           fi
@@ -194,7 +196,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.85.0"
+          toolchain: "1.95.0"
       - uses: Swatinem/rust-cache@v2
       - name: Install cargo-cyclonedx
         run: cargo install cargo-cyclonedx

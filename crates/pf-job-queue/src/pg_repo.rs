@@ -202,7 +202,11 @@ impl JobRepository for PgJobRepository {
         .bind(&job.cost_center.code)
         .bind(&job.cost_center.name)
         .bind(job.page_count.map(|p| i32::try_from(p).unwrap_or(i32::MAX)))
-        .bind(job.target_printer.as_ref().map(pf_common::fleet::PrinterId::as_str))
+        .bind(
+            job.target_printer
+                .as_ref()
+                .map(pf_common::fleet::PrinterId::as_str),
+        )
         .bind(job.submitted_at)
         .bind(job.released_at)
         .bind(job.completed_at)
@@ -256,11 +260,7 @@ impl JobRepository for PgJobRepository {
         rows.into_iter().map(JobRow::try_into_job).collect()
     }
 
-    async fn release(
-        &self,
-        id: &JobId,
-        printer_id: &PrinterId,
-    ) -> Result<(), JobQueueError> {
+    async fn release(&self, id: &JobId, printer_id: &PrinterId) -> Result<(), JobQueueError> {
         let rows_affected = sqlx::query(
             "UPDATE jobs SET status = 'Waiting', target_printer_id = $1, \
              released_at = NOW() WHERE id = $2",
@@ -376,9 +376,10 @@ impl JobRepository for PgJobRepository {
              FROM jobs j LEFT JOIN users u ON j.owner_edipi = u.edipi";
 
         let (page, total) = if installations.is_empty() {
-            let rows = sqlx::query_as::<_, AdminJobRow>(&format!(
+            // Audited: interpolates only constants, `$n` placeholders and integers.
+            let rows = sqlx::query_as::<_, AdminJobRow>(sqlx::AssertSqlSafe(format!(
                 "{base_select} ORDER BY j.submitted_at DESC LIMIT $1 OFFSET $2"
-            ))
+            )))
             .bind(i64::from(limit))
             .bind(i64::from(offset))
             .fetch_all(&self.pool)
@@ -392,10 +393,11 @@ impl JobRepository for PgJobRepository {
 
             (rows, total)
         } else {
-            let rows = sqlx::query_as::<_, AdminJobRow>(&format!(
+            // Audited: interpolates only constants, `$n` placeholders and integers.
+            let rows = sqlx::query_as::<_, AdminJobRow>(sqlx::AssertSqlSafe(format!(
                 "{base_select} WHERE u.site_id = ANY($1) \
                  ORDER BY j.submitted_at DESC LIMIT $2 OFFSET $3"
-            ))
+            )))
             .bind(installations.to_vec())
             .bind(i64::from(limit))
             .bind(i64::from(offset))

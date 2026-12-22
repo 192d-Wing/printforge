@@ -26,7 +26,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85.0"
+rust-version = "1.95.0"
 license = "Apache-2.0"
 repository = "https://github.com/printforge/printforge"
 publish = false
@@ -48,10 +48,10 @@ serde_json = "1"
 toml = "0.8"
 
 # Database
-sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "postgres", "chrono", "uuid", "json"] }
+sqlx = { version = "0.9", features = ["runtime-tokio", "tls-rustls", "postgres", "chrono", "uuid", "json"] }
 
 # Messaging
-async-nats = "0.38"
+async-nats = "0.53"
 
 # S3 / Object storage (RustFS-compatible)
 aws-sdk-s3 = "1"
@@ -59,17 +59,14 @@ aws-config = "1"
 
 # Cryptography (FIPS 140-3 path)
 ring = "0.17"
-rustls = { version = "0.23", features = ["ring"] }
+rustls = { version = "0.23", features = ["aws_lc_rs"] }
 x509-parser = "0.16"
 rcgen = "0.13"
 
 # Identity / Auth
-openidconnect = "4"
 jsonwebtoken = "9"
-saml-rs = "0.1"
 
 # SNMP (fleet management)
-snmp = "0.3"
 
 # Observability
 tracing = "0.1"
@@ -100,7 +97,6 @@ url = { version = "2", features = ["serde"] }
 base64 = "0.22"
 bytes = "1"
 futures-util = "0.3"
-rustls-pemfile = "2"
 
 # Testing
 proptest = "1"

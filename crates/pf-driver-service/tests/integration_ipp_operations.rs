@@ -16,8 +16,8 @@ use pf_driver_service::DriverServiceError;
 use pf_driver_service::config::DriverServiceConfig;
 use pf_driver_service::hold::{HOLD_ATTRIBUTE_NAME, HOLD_VALUE, enforce_hold, is_hold_enforced};
 use pf_driver_service::ipp_parser::{
-    AttributeGroupTag, IppAttribute, IppAttributeGroup, IppOperation, IppVersion,
-    ValueTag, parse_ipp_request,
+    AttributeGroupTag, IppAttribute, IppAttributeGroup, IppOperation, IppVersion, ValueTag,
+    parse_ipp_request,
 };
 use pf_driver_service::operations::handle_print_job;
 
@@ -108,9 +108,17 @@ fn append_attribute(buf: &mut Vec<u8>, tag: ValueTag, name: &str, value: &[u8]) 
     };
 
     buf.push(tag_byte);
-    buf.extend_from_slice(&u16::try_from(name.len()).expect("name too long").to_be_bytes());
+    buf.extend_from_slice(
+        &u16::try_from(name.len())
+            .expect("name too long")
+            .to_be_bytes(),
+    );
     buf.extend_from_slice(name.as_bytes());
-    buf.extend_from_slice(&u16::try_from(value.len()).expect("value too long").to_be_bytes());
+    buf.extend_from_slice(
+        &u16::try_from(value.len())
+            .expect("value too long")
+            .to_be_bytes(),
+    );
     buf.extend_from_slice(value);
 }
 
@@ -164,7 +172,9 @@ fn parse_print_job_request_roundtrip() {
     assert_eq!(request.operation, IppOperation::PrintJob);
     assert_eq!(request.request_id, 1);
 
-    let op_attrs = request.operation_attributes().expect("operation attributes");
+    let op_attrs = request
+        .operation_attributes()
+        .expect("operation attributes");
     let user_attr = op_attrs
         .find_attribute("requesting-user-name")
         .expect("user name");
@@ -240,7 +250,11 @@ fn hold_enforcement_overrides_no_hold() {
     assert!(overridden);
     assert!(is_hold_enforced(&group));
     assert_eq!(
-        group.find_attribute(HOLD_ATTRIBUTE_NAME).unwrap().value.as_ref(),
+        group
+            .find_attribute(HOLD_ATTRIBUTE_NAME)
+            .unwrap()
+            .value
+            .as_ref(),
         HOLD_VALUE.as_bytes()
     );
 }

@@ -53,9 +53,7 @@ pub trait ReportService: Send + Sync {
     /// Returns [`ReportError::Repository`] on persistence failure.
     fn claim_next_pending(
         &self,
-    ) -> Pin<
-        Box<dyn Future<Output = Result<Option<ReportRecord>, ReportError>> + Send + '_>,
-    >;
+    ) -> Pin<Box<dyn Future<Output = Result<Option<ReportRecord>, ReportError>> + Send + '_>>;
 
     /// Transition a Generating row to Ready with the final row count and
     /// optional artifact location.

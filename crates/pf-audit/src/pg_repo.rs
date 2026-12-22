@@ -133,7 +133,8 @@ impl AuditRepository for PgAuditRepository {
         );
 
         // Build and execute count query
-        let mut count_query = sqlx::query_scalar::<_, i64>(&count_sql);
+        // Audited: interpolates only constants, `$n` placeholders and integers.
+        let mut count_query = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql));
         count_query = bind_audit_params(count_query, query);
         let total_count = count_query
             .fetch_one(&self.pool)
@@ -141,7 +142,8 @@ impl AuditRepository for PgAuditRepository {
             .map_err(AuditError::Persistence)?;
 
         // Build and execute data query
-        let mut data_query = sqlx::query_as::<_, AuditEventRow>(&data_sql);
+        // Audited: interpolates only constants, `$n` placeholders and integers.
+        let mut data_query = sqlx::query_as::<_, AuditEventRow>(sqlx::AssertSqlSafe(data_sql));
         data_query = bind_audit_data_params(data_query, query);
         let rows = data_query
             .fetch_all(&self.pool)

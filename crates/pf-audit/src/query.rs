@@ -59,20 +59,20 @@ impl AuditQuery {
     /// - `from` is after `to`
     /// - `limit` exceeds the maximum allowed (10,000)
     pub fn validate(&self) -> Result<(), AuditError> {
-        if let (Some(from), Some(to)) = (self.from, self.to) {
-            if from >= to {
-                return Err(AuditError::InvalidQuery {
-                    message: "'from' must be before 'to'".to_string(),
-                });
-            }
+        if let (Some(from), Some(to)) = (self.from, self.to)
+            && from >= to
+        {
+            return Err(AuditError::InvalidQuery {
+                message: "'from' must be before 'to'".to_string(),
+            });
         }
 
-        if let Some(limit) = self.limit {
-            if limit > 10_000 {
-                return Err(AuditError::InvalidQuery {
-                    message: "limit must not exceed 10,000".to_string(),
-                });
-            }
+        if let Some(limit) = self.limit
+            && limit > 10_000
+        {
+            return Err(AuditError::InvalidQuery {
+                message: "limit must not exceed 10,000".to_string(),
+            });
         }
 
         Ok(())
@@ -88,7 +88,7 @@ impl AuditQuery {
             events.iter().filter(|e| self.matches(e)).cloned().collect();
 
         // Sort by timestamp descending (most recent first)
-        results.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+        results.sort_by_key(|e| std::cmp::Reverse(e.timestamp));
 
         let offset = self.offset.unwrap_or(0) as usize;
         let limit = self.limit.unwrap_or(1000) as usize;
@@ -98,40 +98,40 @@ impl AuditQuery {
 
     /// Check whether a single event matches all filters.
     fn matches(&self, event: &AuditEvent) -> bool {
-        if let Some(ref actor) = self.actor {
-            if event.actor.as_str() != actor.as_str() {
-                return false;
-            }
+        if let Some(ref actor) = self.actor
+            && event.actor.as_str() != actor.as_str()
+        {
+            return false;
         }
 
-        if let Some(ref actions) = self.actions {
-            if !actions.contains(&event.action) {
-                return false;
-            }
+        if let Some(ref actions) = self.actions
+            && !actions.contains(&event.action)
+        {
+            return false;
         }
 
-        if let Some(outcome) = self.outcome {
-            if event.outcome != outcome {
-                return false;
-            }
+        if let Some(outcome) = self.outcome
+            && event.outcome != outcome
+        {
+            return false;
         }
 
-        if let Some(from) = self.from {
-            if event.timestamp < from {
-                return false;
-            }
+        if let Some(from) = self.from
+            && event.timestamp < from
+        {
+            return false;
         }
 
-        if let Some(to) = self.to {
-            if event.timestamp >= to {
-                return false;
-            }
+        if let Some(to) = self.to
+            && event.timestamp >= to
+        {
+            return false;
         }
 
-        if let Some(ref target) = self.target_contains {
-            if !event.target.contains(target.as_str()) {
-                return false;
-            }
+        if let Some(ref target) = self.target_contains
+            && !event.target.contains(target.as_str())
+        {
+            return false;
         }
 
         if let Some(ref control) = self.nist_control {

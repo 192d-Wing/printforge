@@ -274,19 +274,15 @@ mod tests {
 
     #[test]
     fn lexmark_part_number_mapping_for_known_model() {
-        let part = LexmarkSupplyClient::map_part_number(
-            "Lexmark CS521",
-            &ConsumableKind::TonerMagenta,
-        );
+        let part =
+            LexmarkSupplyClient::map_part_number("Lexmark CS521", &ConsumableKind::TonerMagenta);
         assert_eq!(part, Some("78C1UM0"));
     }
 
     #[test]
     fn lexmark_part_number_mapping_returns_none_for_unknown() {
-        let part = LexmarkSupplyClient::map_part_number(
-            "Unknown Printer",
-            &ConsumableKind::TonerBlack,
-        );
+        let part =
+            LexmarkSupplyClient::map_part_number("Unknown Printer", &ConsumableKind::TonerBlack);
         assert!(part.is_none());
     }
 

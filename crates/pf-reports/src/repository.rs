@@ -30,10 +30,8 @@ pub trait ReportRepository: Send + Sync {
     ///
     /// Returns [`ReportError::NotFound`] if no report has the given id.
     /// Returns [`ReportError::Repository`] on persistence failure.
-    fn get_by_id(
-        &self,
-        id: Uuid,
-    ) -> impl Future<Output = Result<ReportRecord, ReportError>> + Send;
+    fn get_by_id(&self, id: Uuid)
+    -> impl Future<Output = Result<ReportRecord, ReportError>> + Send;
 
     /// Atomically claim the next `Pending` report for a worker, transitioning
     /// it to `Generating`. Returns `None` if no pending work is available.
@@ -140,11 +138,11 @@ mod in_memory {
                 .min_by_key(|r| r.requested_at)
                 .map(|r| r.id);
 
-            if let Some(id) = claim_id {
-                if let Some(r) = map.get_mut(&id) {
-                    r.state = ReportState::Generating;
-                    return Ok(Some(r.clone()));
-                }
+            if let Some(id) = claim_id
+                && let Some(r) = map.get_mut(&id)
+            {
+                r.state = ReportState::Generating;
+                return Ok(Some(r.clone()));
             }
             Ok(None)
         }
@@ -165,11 +163,7 @@ mod in_memory {
             Ok(())
         }
 
-        async fn mark_failed(
-            &self,
-            id: Uuid,
-            reason: String,
-        ) -> Result<(), ReportError> {
+        async fn mark_failed(&self, id: Uuid, reason: String) -> Result<(), ReportError> {
             let mut map = self.reports.lock().unwrap();
             let r = map.get_mut(&id).ok_or(ReportError::NotFound)?;
             r.state = ReportState::Failed;

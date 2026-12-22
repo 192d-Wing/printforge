@@ -58,7 +58,7 @@ impl Default for JobQueueConfig {
 }
 
 fn default_retention_ttl() -> Duration {
-    Duration::from_secs(72 * 60 * 60)
+    Duration::from_hours(72)
 }
 
 const fn default_max_spool_bytes() -> u64 {
@@ -74,7 +74,7 @@ const fn default_max_concurrent_deliveries() -> usize {
 }
 
 fn default_purge_sweep_interval() -> Duration {
-    Duration::from_secs(10 * 60)
+    Duration::from_mins(10)
 }
 
 const fn default_purge_batch_size() -> u32 {
@@ -199,11 +199,11 @@ mod tests {
     #[test]
     fn default_config_has_sensible_values() {
         let cfg = JobQueueConfig::default();
-        assert_eq!(cfg.retention_ttl, Duration::from_secs(72 * 60 * 60));
+        assert_eq!(cfg.retention_ttl, Duration::from_hours(72));
         assert_eq!(cfg.max_spool_bytes, 100 * 1024 * 1024);
         assert_eq!(cfg.sync_interval, Duration::from_secs(30));
         assert_eq!(cfg.max_concurrent_deliveries, 16);
-        assert_eq!(cfg.purge_sweep_interval, Duration::from_secs(600));
+        assert_eq!(cfg.purge_sweep_interval, Duration::from_mins(10));
         assert_eq!(cfg.purge_batch_size, 500);
     }
 
@@ -227,7 +227,10 @@ mod tests {
         assert_eq!(cfg.retention_ttl, default_cfg.retention_ttl);
         assert_eq!(cfg.max_spool_bytes, default_cfg.max_spool_bytes);
         assert_eq!(cfg.sync_interval, default_cfg.sync_interval);
-        assert_eq!(cfg.max_concurrent_deliveries, default_cfg.max_concurrent_deliveries);
+        assert_eq!(
+            cfg.max_concurrent_deliveries,
+            default_cfg.max_concurrent_deliveries
+        );
         assert_eq!(cfg.purge_sweep_interval, default_cfg.purge_sweep_interval);
         assert_eq!(cfg.purge_batch_size, default_cfg.purge_batch_size);
     }

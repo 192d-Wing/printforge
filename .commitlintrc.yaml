@@ -40,9 +40,12 @@ rules:
       - cache-node
       - driver-service
       - user-provisioning
+      - reports
+      - web
       - workspace
       - ci
       - deps
+      - deps-dev
 
   scope-empty:
     - 2

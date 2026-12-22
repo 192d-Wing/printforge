@@ -60,9 +60,7 @@ impl<R: ReportRepository + 'static> ReportService for ReportServiceImpl<R> {
         &self,
     ) -> Pin<
         Box<
-            dyn std::future::Future<Output = Result<Option<ReportRecord>, ReportError>>
-                + Send
-                + '_,
+            dyn std::future::Future<Output = Result<Option<ReportRecord>, ReportError>> + Send + '_,
         >,
     > {
         Box::pin(async move {
@@ -85,7 +83,9 @@ impl<R: ReportRepository + 'static> ReportService for ReportServiceImpl<R> {
         output_location: Option<String>,
     ) -> Pin<Box<dyn std::future::Future<Output = Result<(), ReportError>> + Send + '_>> {
         Box::pin(async move {
-            self.repo.mark_ready(id, row_count, output_location.clone()).await?;
+            self.repo
+                .mark_ready(id, row_count, output_location.clone())
+                .await?;
             tracing::info!(
                 report_id = %id,
                 row_count,

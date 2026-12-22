@@ -31,16 +31,15 @@ fn nist_sc28_encrypt_decrypt_round_trip() {
     let payloads: &[&[u8]] = &[
         b"Short spool payload",
         &vec![0xAB_u8; 64 * 1024], // 64 KiB simulated PDF
-        b"",                        // empty payload edge case
+        b"",                       // empty payload edge case
     ];
 
     for plaintext in payloads {
-        let encrypted = encryption::encrypt(&dek, plaintext)
-            .expect("encryption must succeed");
-        let decrypted = encryption::decrypt(&dek, &encrypted)
-            .expect("decryption must succeed");
+        let encrypted = encryption::encrypt(&dek, plaintext).expect("encryption must succeed");
+        let decrypted = encryption::decrypt(&dek, &encrypted).expect("decryption must succeed");
         assert_eq!(
-            &decrypted, plaintext,
+            &decrypted,
+            plaintext,
             "round-trip failed for payload of length {}",
             plaintext.len()
         );
@@ -155,8 +154,8 @@ fn nist_sc12_kek_wrapping_round_trip() {
     let dek = Dek::generate().expect("DEK generation");
     let original_bytes = dek.as_bytes().to_vec();
 
-    let wrapped = encryption::wrap_dek(&kek, "integration-kek-001", &dek)
-        .expect("wrap must succeed");
+    let wrapped =
+        encryption::wrap_dek(&kek, "integration-kek-001", &dek).expect("wrap must succeed");
 
     // The wrapped payload must not contain the plaintext DEK.
     assert_ne!(
@@ -261,8 +260,12 @@ fn nist_sc12_in_memory_key_store_multiple_keks() {
     let kek_old = pf_common::crypto::random_bytes(32).expect("kek gen");
     let kek_new = pf_common::crypto::random_bytes(32).expect("kek gen");
 
-    store.insert("kek-2025-q4", kek_old.clone(), true).expect("insert old");
-    store.insert("kek-2026-q1", kek_new.clone(), true).expect("insert new");
+    store
+        .insert("kek-2025-q4", kek_old.clone(), true)
+        .expect("insert old");
+    store
+        .insert("kek-2026-q1", kek_new.clone(), true)
+        .expect("insert new");
 
     // Active key should be the last one set as active.
     assert_eq!(store.active_kek_id().expect("active id"), "kek-2026-q1");
@@ -277,8 +280,7 @@ fn nist_sc12_in_memory_key_store_with_generated_kek() {
     // NIST 800-53 Rev 5: SC-12 — Cryptographic Key Establishment
     // Evidence: The convenience constructor creates a functional store with
     // a randomly generated 256-bit KEK.
-    let store = InMemoryKeyStore::with_generated_kek("auto-kek")
-        .expect("generated key store");
+    let store = InMemoryKeyStore::with_generated_kek("auto-kek").expect("generated key store");
     let (id, key) = store.active_kek().expect("active kek");
     assert_eq!(id, "auto-kek");
     assert_eq!(key.len(), 32, "KEK must be 256 bits");
@@ -288,8 +290,7 @@ fn nist_sc12_in_memory_key_store_with_generated_kek() {
 fn nist_sc12_end_to_end_encrypt_with_key_store() {
     // NIST 800-53 Rev 5: SC-12 + SC-28
     // Evidence: Full flow from key store through encryption and decryption.
-    let store = InMemoryKeyStore::with_generated_kek("e2e-kek")
-        .expect("key store creation");
+    let store = InMemoryKeyStore::with_generated_kek("e2e-kek").expect("key store creation");
     let (kek_id, kek) = store.active_kek().expect("active kek");
 
     // Generate DEK, encrypt data, wrap DEK.
@@ -300,10 +301,8 @@ fn nist_sc12_end_to_end_encrypt_with_key_store() {
 
     // Simulate retrieval: look up KEK from store, unwrap DEK, decrypt data.
     let retrieved_kek = store.get_kek(&wrapped.kek_id).expect("kek lookup");
-    let unwrapped_dek = encryption::unwrap_dek(&retrieved_kek, &wrapped)
-        .expect("unwrap");
-    let decrypted = encryption::decrypt(&unwrapped_dek, &encrypted)
-        .expect("decrypt");
+    let unwrapped_dek = encryption::unwrap_dek(&retrieved_kek, &wrapped).expect("unwrap");
+    let decrypted = encryption::decrypt(&unwrapped_dek, &encrypted).expect("decrypt");
 
     assert_eq!(&decrypted, plaintext);
 }
@@ -369,8 +368,14 @@ fn retention_is_expired_at_with_explicit_timestamp() {
     let exactly = stored_at + TimeDelta::hours(6);
     let after = stored_at + TimeDelta::hours(9);
 
-    assert!(!policy.is_expired_at(before), "must not be expired before window");
-    assert!(policy.is_expired_at(exactly), "must be expired at exact boundary");
+    assert!(
+        !policy.is_expired_at(before),
+        "must not be expired before window"
+    );
+    assert!(
+        policy.is_expired_at(exactly),
+        "must be expired at exact boundary"
+    );
     assert!(policy.is_expired_at(after), "must be expired after window");
 }
 
@@ -386,11 +391,7 @@ fn find_expired_filters_mixed_candidates() {
             now - TimeDelta::hours(1),
         ),
         // Not expired: stored now, expires in 6h
-        (
-            "job-active".to_string(),
-            now,
-            now + TimeDelta::hours(6),
-        ),
+        ("job-active".to_string(), now, now + TimeDelta::hours(6)),
         // Expired: stored 10h ago, expired 3h ago
         (
             "job-expired-2".to_string(),
@@ -422,8 +423,7 @@ fn retention_policy_serialization_round_trip() {
     let policy = RetentionPolicy::new(stored_at, TimeDelta::days(7));
 
     let json = serde_json::to_string(&policy).expect("serialize");
-    let deserialized: RetentionPolicy =
-        serde_json::from_str(&json).expect("deserialize");
+    let deserialized: RetentionPolicy = serde_json::from_str(&json).expect("deserialize");
 
     assert_eq!(deserialized.stored_at, policy.stored_at);
     assert_eq!(deserialized.expires_at, policy.expires_at);
@@ -448,15 +448,14 @@ fn config_serialization_round_trip() {
         force_path_style: true,
         key_store: KeyStoreConfig::InMemory,
         retention: RetentionConfig {
-            default_retention: Duration::from_secs(3 * 24 * 3600),
-            purge_interval: Duration::from_secs(300),
-            max_retention: Duration::from_secs(14 * 24 * 3600),
+            default_retention: Duration::from_hours(72),
+            purge_interval: Duration::from_mins(5),
+            max_retention: Duration::from_hours(336),
         },
     };
 
     let json = serde_json::to_string_pretty(&config).expect("serialize");
-    let deserialized: SpoolConfig =
-        serde_json::from_str(&json).expect("deserialize");
+    let deserialized: SpoolConfig = serde_json::from_str(&json).expect("deserialize");
 
     assert_eq!(deserialized.endpoint, config.endpoint);
     assert_eq!(deserialized.bucket, config.bucket);
@@ -497,7 +496,7 @@ fn default_config_has_sensible_values() {
     // Retention defaults should be reasonable.
     let retention = &config.retention;
     assert!(
-        retention.default_retention >= Duration::from_secs(24 * 3600),
+        retention.default_retention >= Duration::from_hours(24),
         "default retention must be at least 1 day"
     );
     assert!(
@@ -505,7 +504,7 @@ fn default_config_has_sensible_values() {
         "max retention must be >= default retention"
     );
     assert!(
-        retention.purge_interval <= Duration::from_secs(3600),
+        retention.purge_interval <= Duration::from_hours(1),
         "purge interval must be at most 1 hour"
     );
 
@@ -556,8 +555,7 @@ fn encrypted_payload_serialization_round_trip() {
     let encrypted = encryption::encrypt(&dek, plaintext).expect("encrypt");
 
     let json = serde_json::to_vec(&encrypted).expect("serialize");
-    let deserialized: EncryptedPayload =
-        serde_json::from_slice(&json).expect("deserialize");
+    let deserialized: EncryptedPayload = serde_json::from_slice(&json).expect("deserialize");
 
     assert_eq!(deserialized.nonce, encrypted.nonce);
     assert_eq!(deserialized.ciphertext, encrypted.ciphertext);
@@ -598,11 +596,7 @@ fn nist_sc12_dek_is_256_bits() {
     // Evidence: Every generated DEK is exactly 256 bits (32 bytes).
     for _ in 0..10 {
         let dek = Dek::generate().expect("DEK generation");
-        assert_eq!(
-            dek.as_bytes().len(),
-            32,
-            "DEK must be exactly 32 bytes"
-        );
+        assert_eq!(dek.as_bytes().len(), 32, "DEK must be exactly 32 bytes");
     }
 }
 

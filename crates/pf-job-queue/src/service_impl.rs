@@ -33,9 +33,10 @@ fn authorize_caller(caller: &Identity, job: &JobMetadata) -> Result<(), JobQueue
     }
 
     // Admins (FleetAdmin, SiteAdmin) have access.
-    let is_admin = caller.roles.iter().any(|r| {
-        matches!(r, Role::FleetAdmin | Role::SiteAdmin(_))
-    });
+    let is_admin = caller
+        .roles
+        .iter()
+        .any(|r| matches!(r, Role::FleetAdmin | Role::SiteAdmin(_)));
 
     if is_admin {
         return Ok(());
@@ -74,7 +75,9 @@ impl<R: JobRepository + Send + Sync + 'static> JobService for JobServiceImpl<R> 
         &self,
         owner: Identity,
         request: SubmitJobRequest,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<JobMetadata, JobQueueError>> + Send + '_>> {
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<JobMetadata, JobQueueError>> + Send + '_>,
+    > {
         Box::pin(async move {
             let job = JobMetadata {
                 id: JobId::generate(),
@@ -111,7 +114,9 @@ impl<R: JobRepository + Send + Sync + 'static> JobService for JobServiceImpl<R> 
     fn list_jobs(
         &self,
         caller: Identity,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<JobSummary>, JobQueueError>> + Send + '_>> {
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Vec<JobSummary>, JobQueueError>> + Send + '_>,
+    > {
         Box::pin(async move {
             let jobs = self.repo.list_by_owner(&caller.edipi).await?;
             let summaries = jobs.iter().map(JobSummary::from).collect();
@@ -127,7 +132,9 @@ impl<R: JobRepository + Send + Sync + 'static> JobService for JobServiceImpl<R> 
         &self,
         caller: Identity,
         id: JobId,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<JobMetadata, JobQueueError>> + Send + '_>> {
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<JobMetadata, JobQueueError>> + Send + '_>,
+    > {
         Box::pin(async move {
             let job = self.repo.get_by_id(&id).await?;
             authorize_caller(&caller, &job)?;
@@ -145,7 +152,9 @@ impl<R: JobRepository + Send + Sync + 'static> JobService for JobServiceImpl<R> 
         caller: Identity,
         id: JobId,
         printer_id: PrinterId,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<JobMetadata, JobQueueError>> + Send + '_>> {
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<JobMetadata, JobQueueError>> + Send + '_>,
+    > {
         Box::pin(async move {
             let job = self.repo.get_by_id(&id).await?;
             authorize_caller(&caller, &job)?;
@@ -190,7 +199,8 @@ impl<R: JobRepository + Send + Sync + 'static> JobService for JobServiceImpl<R> 
         &self,
         caller: Identity,
         id: JobId,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), JobQueueError>> + Send + '_>> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), JobQueueError>> + Send + '_>>
+    {
         Box::pin(async move {
             let job = self.repo.get_by_id(&id).await?;
             authorize_caller(&caller, &job)?;
@@ -235,7 +245,13 @@ impl<R: JobRepository + Send + Sync + 'static> JobService for JobServiceImpl<R> 
         installations: Vec<String>,
         limit: u32,
         offset: u32,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(Vec<AdminJobSummary>, u64), JobQueueError>> + Send + '_>> {
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<(Vec<AdminJobSummary>, u64), JobQueueError>>
+                + Send
+                + '_,
+        >,
+    > {
         Box::pin(async move {
             self.repo
                 .list_admin_scoped(&installations, limit, offset)
@@ -246,7 +262,9 @@ impl<R: JobRepository + Send + Sync + 'static> JobService for JobServiceImpl<R> 
     fn count_by_status(
         &self,
         installations: Vec<String>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<JobStatusCounts, JobQueueError>> + Send + '_>> {
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<JobStatusCounts, JobQueueError>> + Send + '_>,
+    > {
         Box::pin(async move { self.repo.count_by_status(&installations).await })
     }
 
@@ -255,10 +273,10 @@ impl<R: JobRepository + Send + Sync + 'static> JobService for JobServiceImpl<R> 
         installations: Vec<String>,
         start: chrono::DateTime<chrono::Utc>,
         end: chrono::DateTime<chrono::Utc>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<WasteStats, JobQueueError>> + Send + '_>> {
-        Box::pin(async move {
-            self.repo.waste_stats(&installations, start, end).await
-        })
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<WasteStats, JobQueueError>> + Send + '_>,
+    > {
+        Box::pin(async move { self.repo.waste_stats(&installations, start, end).await })
     }
 }
 
@@ -305,29 +323,29 @@ mod tests {
 
     impl JobRepository for InMemoryJobRepository {
         async fn insert(&self, job: &JobMetadata) -> Result<(), JobQueueError> {
-            let mut map = self.jobs.lock().map_err(|e| {
-                JobQueueError::Repository(format!("lock poisoned: {e}").into())
-            })?;
+            let mut map = self
+                .jobs
+                .lock()
+                .map_err(|e| JobQueueError::Repository(format!("lock poisoned: {e}").into()))?;
             map.insert(*job.id.as_uuid(), job.clone());
             Ok(())
         }
 
         async fn get_by_id(&self, id: &JobId) -> Result<JobMetadata, JobQueueError> {
-            let map = self.jobs.lock().map_err(|e| {
-                JobQueueError::Repository(format!("lock poisoned: {e}").into())
-            })?;
+            let map = self
+                .jobs
+                .lock()
+                .map_err(|e| JobQueueError::Repository(format!("lock poisoned: {e}").into()))?;
             map.get(id.as_uuid())
                 .cloned()
                 .ok_or(JobQueueError::NotFound)
         }
 
-        async fn list_by_owner(
-            &self,
-            owner: &Edipi,
-        ) -> Result<Vec<JobMetadata>, JobQueueError> {
-            let map = self.jobs.lock().map_err(|e| {
-                JobQueueError::Repository(format!("lock poisoned: {e}").into())
-            })?;
+        async fn list_by_owner(&self, owner: &Edipi) -> Result<Vec<JobMetadata>, JobQueueError> {
+            let map = self
+                .jobs
+                .lock()
+                .map_err(|e| JobQueueError::Repository(format!("lock poisoned: {e}").into()))?;
             let results: Vec<JobMetadata> = map
                 .values()
                 .filter(|j| j.owner.as_str() == owner.as_str())
@@ -340,9 +358,10 @@ mod tests {
             &self,
             status: JobStatus,
         ) -> Result<Vec<JobMetadata>, JobQueueError> {
-            let map = self.jobs.lock().map_err(|e| {
-                JobQueueError::Repository(format!("lock poisoned: {e}").into())
-            })?;
+            let map = self
+                .jobs
+                .lock()
+                .map_err(|e| JobQueueError::Repository(format!("lock poisoned: {e}").into()))?;
             let results: Vec<JobMetadata> = map
                 .values()
                 .filter(|j| j.status == status)
@@ -356,12 +375,11 @@ mod tests {
             id: &JobId,
             new_status: JobStatus,
         ) -> Result<(), JobQueueError> {
-            let mut map = self.jobs.lock().map_err(|e| {
-                JobQueueError::Repository(format!("lock poisoned: {e}").into())
-            })?;
-            let job = map
-                .get_mut(id.as_uuid())
-                .ok_or(JobQueueError::NotFound)?;
+            let mut map = self
+                .jobs
+                .lock()
+                .map_err(|e| JobQueueError::Repository(format!("lock poisoned: {e}").into()))?;
+            let job = map.get_mut(id.as_uuid()).ok_or(JobQueueError::NotFound)?;
             job.status = new_status;
             if matches!(new_status, JobStatus::Waiting | JobStatus::Releasing) {
                 job.released_at = Some(Utc::now());
@@ -372,17 +390,12 @@ mod tests {
             Ok(())
         }
 
-        async fn release(
-            &self,
-            id: &JobId,
-            printer_id: &PrinterId,
-        ) -> Result<(), JobQueueError> {
-            let mut map = self.jobs.lock().map_err(|e| {
-                JobQueueError::Repository(format!("lock poisoned: {e}").into())
-            })?;
-            let job = map
-                .get_mut(id.as_uuid())
-                .ok_or(JobQueueError::NotFound)?;
+        async fn release(&self, id: &JobId, printer_id: &PrinterId) -> Result<(), JobQueueError> {
+            let mut map = self
+                .jobs
+                .lock()
+                .map_err(|e| JobQueueError::Repository(format!("lock poisoned: {e}").into()))?;
+            let job = map.get_mut(id.as_uuid()).ok_or(JobQueueError::NotFound)?;
             job.status = JobStatus::Waiting;
             job.target_printer = Some(printer_id.clone());
             job.released_at = Some(Utc::now());
@@ -397,16 +410,17 @@ mod tests {
         }
 
         async fn mark_purged(&self, ids: &[JobId]) -> Result<u64, JobQueueError> {
-            let mut map = self.jobs.lock().map_err(|e| {
-                JobQueueError::Repository(format!("lock poisoned: {e}").into())
-            })?;
+            let mut map = self
+                .jobs
+                .lock()
+                .map_err(|e| JobQueueError::Repository(format!("lock poisoned: {e}").into()))?;
             let mut count: u64 = 0;
             for id in ids {
-                if let Some(job) = map.get_mut(id.as_uuid()) {
-                    if job.status != JobStatus::Purged {
-                        job.status = JobStatus::Purged;
-                        count += 1;
-                    }
+                if let Some(job) = map.get_mut(id.as_uuid())
+                    && job.status != JobStatus::Purged
+                {
+                    job.status = JobStatus::Purged;
+                    count += 1;
                 }
             }
             Ok(count)
@@ -418,12 +432,14 @@ mod tests {
             start: chrono::DateTime<chrono::Utc>,
             end: chrono::DateTime<chrono::Utc>,
         ) -> Result<WasteStats, JobQueueError> {
-            let directory = self.user_directory.lock().map_err(|e| {
-                JobQueueError::Repository(format!("lock poisoned: {e}").into())
-            })?;
-            let map = self.jobs.lock().map_err(|e| {
-                JobQueueError::Repository(format!("lock poisoned: {e}").into())
-            })?;
+            let directory = self
+                .user_directory
+                .lock()
+                .map_err(|e| JobQueueError::Repository(format!("lock poisoned: {e}").into()))?;
+            let map = self
+                .jobs
+                .lock()
+                .map_err(|e| JobQueueError::Repository(format!("lock poisoned: {e}").into()))?;
 
             let mut stats = WasteStats::default();
             for job in map.values() {
@@ -459,12 +475,14 @@ mod tests {
             &self,
             installations: &[String],
         ) -> Result<JobStatusCounts, JobQueueError> {
-            let directory = self.user_directory.lock().map_err(|e| {
-                JobQueueError::Repository(format!("lock poisoned: {e}").into())
-            })?;
-            let map = self.jobs.lock().map_err(|e| {
-                JobQueueError::Repository(format!("lock poisoned: {e}").into())
-            })?;
+            let directory = self
+                .user_directory
+                .lock()
+                .map_err(|e| JobQueueError::Repository(format!("lock poisoned: {e}").into()))?;
+            let map = self
+                .jobs
+                .lock()
+                .map_err(|e| JobQueueError::Repository(format!("lock poisoned: {e}").into()))?;
 
             let mut counts = JobStatusCounts::default();
             for job in map.values() {
@@ -501,20 +519,19 @@ mod tests {
             // (display_name, site_id) directory, but by default we return
             // every job with empty owner metadata — which is sufficient to
             // exercise pagination and service-layer plumbing.
-            let directory = self.user_directory.lock().map_err(|e| {
-                JobQueueError::Repository(format!("lock poisoned: {e}").into())
-            })?;
-            let map = self.jobs.lock().map_err(|e| {
-                JobQueueError::Repository(format!("lock poisoned: {e}").into())
-            })?;
+            let directory = self
+                .user_directory
+                .lock()
+                .map_err(|e| JobQueueError::Repository(format!("lock poisoned: {e}").into()))?;
+            let map = self
+                .jobs
+                .lock()
+                .map_err(|e| JobQueueError::Repository(format!("lock poisoned: {e}").into()))?;
 
             let mut all: Vec<(JobMetadata, String, String)> = map
                 .values()
                 .map(|j| {
-                    let (name, site) = directory
-                        .get(j.owner.as_str())
-                        .cloned()
-                        .unwrap_or_default();
+                    let (name, site) = directory.get(j.owner.as_str()).cloned().unwrap_or_default();
                     (j.clone(), name, site)
                 })
                 .filter(|(_, _, site)| {
@@ -523,7 +540,7 @@ mod tests {
                 .collect();
 
             // Newest first, to mirror pg_repo's ORDER BY submitted_at DESC.
-            all.sort_by(|a, b| b.0.submitted_at.cmp(&a.0.submitted_at));
+            all.sort_by_key(|j| std::cmp::Reverse(j.0.submitted_at));
 
             let total = all.len() as u64;
             let offset = offset as usize;
@@ -610,7 +627,10 @@ mod tests {
         let req = make_submit_request();
 
         let submitted = svc.submit_job(owner.clone(), req).await.unwrap();
-        let fetched = svc.get_job(owner.clone(), submitted.id.clone()).await.unwrap();
+        let fetched = svc
+            .get_job(owner.clone(), submitted.id.clone())
+            .await
+            .unwrap();
 
         assert_eq!(fetched.id.as_uuid(), submitted.id.as_uuid());
     }
@@ -640,7 +660,10 @@ mod tests {
         let req = make_submit_request();
 
         let submitted = svc.submit_job(owner.clone(), req).await.unwrap();
-        let fetched = svc.get_job(admin.clone(), submitted.id.clone()).await.unwrap();
+        let fetched = svc
+            .get_job(admin.clone(), submitted.id.clone())
+            .await
+            .unwrap();
 
         assert_eq!(fetched.id.as_uuid(), submitted.id.as_uuid());
     }
@@ -655,7 +678,10 @@ mod tests {
         let req = make_submit_request();
 
         let submitted = svc.submit_job(owner.clone(), req).await.unwrap();
-        let fetched = svc.get_job(admin.clone(), submitted.id.clone()).await.unwrap();
+        let fetched = svc
+            .get_job(admin.clone(), submitted.id.clone())
+            .await
+            .unwrap();
 
         assert_eq!(fetched.id.as_uuid(), submitted.id.as_uuid());
     }
@@ -670,7 +696,10 @@ mod tests {
         let submitted = svc.submit_job(owner.clone(), req).await.unwrap();
         assert_eq!(submitted.status, JobStatus::Held);
 
-        let released = svc.release_job(owner.clone(), submitted.id.clone(), printer.clone()).await.unwrap();
+        let released = svc
+            .release_job(owner.clone(), submitted.id.clone(), printer.clone())
+            .await
+            .unwrap();
         assert_eq!(released.status, JobStatus::Waiting);
     }
 
@@ -684,7 +713,9 @@ mod tests {
         let printer = PrinterId::new("PRN-0042").unwrap();
 
         let submitted = svc.submit_job(owner.clone(), req).await.unwrap();
-        let result = svc.release_job(other.clone(), submitted.id.clone(), printer.clone()).await;
+        let result = svc
+            .release_job(other.clone(), submitted.id.clone(), printer.clone())
+            .await;
 
         assert!(matches!(result, Err(JobQueueError::Unauthorized)));
     }
@@ -701,7 +732,10 @@ mod tests {
         assert!(result.is_ok());
 
         // Verify the job is now purged.
-        let fetched = svc.get_job(owner.clone(), submitted.id.clone()).await.unwrap();
+        let fetched = svc
+            .get_job(owner.clone(), submitted.id.clone())
+            .await
+            .unwrap();
         assert_eq!(fetched.status, JobStatus::Purged);
     }
 
@@ -714,15 +748,30 @@ mod tests {
         let submitted = svc.submit_job(owner.clone(), req).await.unwrap();
 
         // Walk the job through to Completed via the repo directly.
-        svc.repo.update_status(&submitted.id, JobStatus::Waiting).await.unwrap();
-        svc.repo.update_status(&submitted.id, JobStatus::Releasing).await.unwrap();
-        svc.repo.update_status(&submitted.id, JobStatus::Printing).await.unwrap();
-        svc.repo.update_status(&submitted.id, JobStatus::Completed).await.unwrap();
+        svc.repo
+            .update_status(&submitted.id, JobStatus::Waiting)
+            .await
+            .unwrap();
+        svc.repo
+            .update_status(&submitted.id, JobStatus::Releasing)
+            .await
+            .unwrap();
+        svc.repo
+            .update_status(&submitted.id, JobStatus::Printing)
+            .await
+            .unwrap();
+        svc.repo
+            .update_status(&submitted.id, JobStatus::Completed)
+            .await
+            .unwrap();
 
         let result = svc.cancel_job(owner.clone(), submitted.id.clone()).await;
         assert!(result.is_ok());
 
-        let fetched = svc.get_job(owner.clone(), submitted.id.clone()).await.unwrap();
+        let fetched = svc
+            .get_job(owner.clone(), submitted.id.clone())
+            .await
+            .unwrap();
         assert_eq!(fetched.status, JobStatus::Purged);
     }
 
@@ -736,9 +785,18 @@ mod tests {
         let submitted = svc.submit_job(owner.clone(), req).await.unwrap();
 
         // Move to Printing.
-        svc.repo.update_status(&submitted.id, JobStatus::Waiting).await.unwrap();
-        svc.repo.update_status(&submitted.id, JobStatus::Releasing).await.unwrap();
-        svc.repo.update_status(&submitted.id, JobStatus::Printing).await.unwrap();
+        svc.repo
+            .update_status(&submitted.id, JobStatus::Waiting)
+            .await
+            .unwrap();
+        svc.repo
+            .update_status(&submitted.id, JobStatus::Releasing)
+            .await
+            .unwrap();
+        svc.repo
+            .update_status(&submitted.id, JobStatus::Printing)
+            .await
+            .unwrap();
 
         let result = svc.cancel_job(owner.clone(), submitted.id.clone()).await;
         assert!(matches!(
@@ -754,9 +812,15 @@ mod tests {
         let user_b = make_user("0987654321");
 
         // Submit 2 jobs for user A and 1 for user B.
-        svc.submit_job(user_a.clone(), make_submit_request()).await.unwrap();
-        svc.submit_job(user_a.clone(), make_submit_request()).await.unwrap();
-        svc.submit_job(user_b.clone(), make_submit_request()).await.unwrap();
+        svc.submit_job(user_a.clone(), make_submit_request())
+            .await
+            .unwrap();
+        svc.submit_job(user_a.clone(), make_submit_request())
+            .await
+            .unwrap();
+        svc.submit_job(user_b.clone(), make_submit_request())
+            .await
+            .unwrap();
 
         let a_jobs = svc.list_jobs(user_a.clone()).await.unwrap();
         let b_jobs = svc.list_jobs(user_b.clone()).await.unwrap();
@@ -787,8 +851,12 @@ mod tests {
 
         let langley_owner = make_user("1111111111");
         let ramstein_owner = make_user("2222222222");
-        svc.submit_job(langley_owner, make_submit_request()).await.unwrap();
-        svc.submit_job(ramstein_owner, make_submit_request()).await.unwrap();
+        svc.submit_job(langley_owner, make_submit_request())
+            .await
+            .unwrap();
+        svc.submit_job(ramstein_owner, make_submit_request())
+            .await
+            .unwrap();
 
         let (page, total) = svc
             .list_jobs_admin(vec!["langley".to_string()], 25, 0)
@@ -808,8 +876,12 @@ mod tests {
         repo.set_user("2222222222", "SMITH, JANE A.", "ramstein");
         let svc = JobServiceImpl::new(repo);
 
-        svc.submit_job(make_user("1111111111"), make_submit_request()).await.unwrap();
-        svc.submit_job(make_user("2222222222"), make_submit_request()).await.unwrap();
+        svc.submit_job(make_user("1111111111"), make_submit_request())
+            .await
+            .unwrap();
+        svc.submit_job(make_user("2222222222"), make_submit_request())
+            .await
+            .unwrap();
 
         let (page, total) = svc.list_jobs_admin(Vec::new(), 25, 0).await.unwrap();
         assert_eq!(total, 2);
@@ -823,7 +895,9 @@ mod tests {
         let svc = JobServiceImpl::new(repo);
 
         for _ in 0..5 {
-            svc.submit_job(make_user("1111111111"), make_submit_request()).await.unwrap();
+            svc.submit_job(make_user("1111111111"), make_submit_request())
+                .await
+                .unwrap();
         }
 
         let (page1, total) = svc.list_jobs_admin(Vec::new(), 2, 0).await.unwrap();
@@ -846,11 +920,20 @@ mod tests {
         repo.set_user("2222222222", "SMITH, JANE A.", "ramstein");
         let svc = JobServiceImpl::new(repo);
 
-        svc.submit_job(make_user("1111111111"), make_submit_request()).await.unwrap();
-        svc.submit_job(make_user("1111111111"), make_submit_request()).await.unwrap();
-        svc.submit_job(make_user("2222222222"), make_submit_request()).await.unwrap();
+        svc.submit_job(make_user("1111111111"), make_submit_request())
+            .await
+            .unwrap();
+        svc.submit_job(make_user("1111111111"), make_submit_request())
+            .await
+            .unwrap();
+        svc.submit_job(make_user("2222222222"), make_submit_request())
+            .await
+            .unwrap();
 
-        let counts = svc.count_by_status(vec!["langley".to_string()]).await.unwrap();
+        let counts = svc
+            .count_by_status(vec!["langley".to_string()])
+            .await
+            .unwrap();
         assert_eq!(counts.held, 2);
 
         let counts_all = svc.count_by_status(Vec::new()).await.unwrap();
@@ -866,7 +949,9 @@ mod tests {
         let submitted = svc.submit_job(owner.clone(), req).await.unwrap();
 
         // Cancel once (Held -> Purged via mark_purged).
-        svc.cancel_job(owner.clone(), submitted.id.clone()).await.unwrap();
+        svc.cancel_job(owner.clone(), submitted.id.clone())
+            .await
+            .unwrap();
 
         // Attempting to cancel again should fail (AlreadyPurged).
         let result = svc.cancel_job(owner.clone(), submitted.id.clone()).await;

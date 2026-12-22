@@ -131,10 +131,7 @@ impl OcspCache {
 /// # Errors
 ///
 /// Returns `AuthError::OcspCheckFailed` if the request cannot be constructed.
-fn build_ocsp_request(
-    serial_hex: &str,
-    issuer_der: &[u8],
-) -> Result<Vec<u8>, AuthError> {
+fn build_ocsp_request(serial_hex: &str, issuer_der: &[u8]) -> Result<Vec<u8>, AuthError> {
     // Validate inputs before building the request.
     if serial_hex.is_empty() {
         return Err(AuthError::OcspCheckFailed(
@@ -168,10 +165,7 @@ fn build_ocsp_request(
 ///
 /// Returns `AuthError::OcspCheckFailed` if the OCSP responder cannot be reached
 /// or returns an unparseable response.
-async fn send_ocsp_request(
-    request_body: &[u8],
-    ocsp_url: &str,
-) -> Result<OcspStatus, AuthError> {
+async fn send_ocsp_request(request_body: &[u8], ocsp_url: &str) -> Result<OcspStatus, AuthError> {
     // SECURITY: NEVER log the raw OCSP response bytes at any log level.
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
@@ -314,14 +308,14 @@ mod tests {
 
     #[test]
     fn cache_insert_and_get() {
-        let cache = OcspCache::new(10, Duration::from_secs(3600));
+        let cache = OcspCache::new(10, Duration::from_hours(1));
         cache.insert("abc123".to_string(), OcspStatus::Good);
         assert_eq!(cache.get("abc123"), Some(OcspStatus::Good));
     }
 
     #[test]
     fn cache_returns_none_for_missing_entry() {
-        let cache = OcspCache::new(10, Duration::from_secs(3600));
+        let cache = OcspCache::new(10, Duration::from_hours(1));
         assert_eq!(cache.get("nonexistent"), None);
     }
 
@@ -338,7 +332,7 @@ mod tests {
 
     #[test]
     fn cache_lru_eviction() {
-        let cache = OcspCache::new(2, Duration::from_secs(3600));
+        let cache = OcspCache::new(2, Duration::from_hours(1));
         cache.insert("a".to_string(), OcspStatus::Good);
         cache.insert("b".to_string(), OcspStatus::Revoked);
         cache.insert("c".to_string(), OcspStatus::Good);
@@ -352,14 +346,14 @@ mod tests {
     fn nist_ia5_2_ocsp_cache_tracks_revoked() {
         // NIST 800-53 Rev 5: IA-5(2) — PKI-Based Authentication
         // Evidence: Revoked status is correctly cached and returned.
-        let cache = OcspCache::new(100, Duration::from_secs(3600));
+        let cache = OcspCache::new(100, Duration::from_hours(1));
         cache.insert("revoked-cert-001".to_string(), OcspStatus::Revoked);
         assert_eq!(cache.get("revoked-cert-001"), Some(OcspStatus::Revoked));
     }
 
     #[test]
     fn cache_len_and_is_empty() {
-        let cache = OcspCache::new(10, Duration::from_secs(3600));
+        let cache = OcspCache::new(10, Duration::from_hours(1));
         assert!(cache.is_empty());
         assert_eq!(cache.len(), 0);
         cache.insert("a".to_string(), OcspStatus::Good);
@@ -372,14 +366,16 @@ mod tests {
         // NIST 800-53 Rev 5: IA-5(2) — PKI-Based Authentication
         // Evidence: A cached Good status is returned without performing
         // a new OCSP request (cache hit path).
-        let cache = OcspCache::new(100, Duration::from_secs(3600));
+        let cache = OcspCache::new(100, Duration::from_hours(1));
         cache.insert("cached-good-serial".to_string(), OcspStatus::Good);
 
-        let result = cache.check_revocation(
-            "cached-good-serial",
-            b"issuer-der-bytes",
-            "http://ocsp.example.com",
-        ).await;
+        let result = cache
+            .check_revocation(
+                "cached-good-serial",
+                b"issuer-der-bytes",
+                "http://ocsp.example.com",
+            )
+            .await;
         assert!(result.is_ok());
         assert_eq!(result.unwrap(), OcspStatus::Good);
     }
@@ -388,16 +384,21 @@ mod tests {
     async fn check_revocation_returns_error_for_cached_revoked() {
         // A cached Revoked status should cause check_revocation to return
         // CertificateRevoked error immediately.
-        let cache = OcspCache::new(100, Duration::from_secs(3600));
+        let cache = OcspCache::new(100, Duration::from_hours(1));
         cache.insert("revoked-serial".to_string(), OcspStatus::Revoked);
 
-        let result = cache.check_revocation(
-            "revoked-serial",
-            b"issuer-der-bytes",
-            "http://ocsp.example.com",
-        ).await;
+        let result = cache
+            .check_revocation(
+                "revoked-serial",
+                b"issuer-der-bytes",
+                "http://ocsp.example.com",
+            )
+            .await;
         assert!(result.is_err());
-        assert!(matches!(result.unwrap_err(), AuthError::CertificateRevoked(_)));
+        assert!(matches!(
+            result.unwrap_err(),
+            AuthError::CertificateRevoked(_)
+        ));
     }
 
     #[tokio::test]
@@ -444,7 +445,7 @@ mod tests {
 
     #[test]
     fn evict_expired_keeps_fresh_entries() {
-        let cache = OcspCache::new(100, Duration::from_secs(3600));
+        let cache = OcspCache::new(100, Duration::from_hours(1));
         cache.insert("fresh".to_string(), OcspStatus::Good);
 
         cache.evict_expired();
