@@ -46,12 +46,17 @@ npm test   # Node.js 22.18+ or 24
 npm run build
 ```
 
-Output in `dist/`. Serve it from the **same origin** as the gateway, for example
-with an ingress that sends `/api` and `/enroll` to the gateway and everything
-else here. Sign-in does not work across origins, because its cookie is only sent
-to the origin of the page. Answer unknown paths with `index.html`.
+Output in `dist/`. The gateway serves it at `/` when `PF_GW_WEB_DIR` names that
+directory. The container image contains the build and the Helm chart turns this
+on (`apiGateway.web.enabled`).
 
-The build contains a Content-Security-Policy. The web server should also send
+Another web server works too, on the **same origin** as the gateway, for example
+with an ingress that sends `/api` and `/enroll` to the gateway and everything
+else there. Sign-in does not work across origins, because its cookie is only
+sent to the origin of the page. Such a server has to answer unknown paths with
+`index.html`.
+
+The build contains a Content-Security-Policy. Another web server should also send
 `Content-Security-Policy: frame-ancestors 'none'`, which a page cannot set for
 itself, and must not log the query string of `/login/callback`.
 

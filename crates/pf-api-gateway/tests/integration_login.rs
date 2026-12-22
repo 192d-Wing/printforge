@@ -120,6 +120,7 @@ async fn setup() -> Setup {
         report_service: None,
         enroll: None,
         login: Some(Arc::new(login)),
+        web: None,
         db: None,
         audit_sink: Some(audit.clone()),
     });
@@ -205,9 +206,12 @@ async fn nist_ia8_an_answer_works_once_and_only_in_its_browser() {
     s.idp.vouch(&mine, person()).await;
 
     let denied = StatusCode::UNAUTHORIZED;
+    // The other browser's secret under the name that this sign-in uses.
+    let secret = theirs.cookie.split_once('=').unwrap().1;
+    let forged = format!("__Host-pf_login_{}={secret}", mine.state);
     for (cookie, state) in [
+        (forged.as_str(), mine.state.as_str()),
         (theirs.cookie.as_str(), mine.state.as_str()),
-        (mine.cookie.as_str(), theirs.state.as_str()),
         ("nothing=1", mine.state.as_str()),
     ] {
         assert_eq!(finish(&s.app, cookie, state).await.0, denied);
@@ -233,12 +237,55 @@ async fn nist_ia8_an_answer_works_once_and_only_in_its_browser() {
         .collect();
     let expected = [
         "unknown_sign_in",
-        "unknown_sign_in",
+        "no_sign_in_started",
         "no_sign_in_started",
         "unknown_sign_in",
         "nonce_mismatch",
     ];
     assert_eq!(failures, expected.map(|r| (false, r.to_string())));
+}
+
+#[tokio::test]
+async fn sign_ins_in_two_tabs_both_finish() {
+    let s = setup().await;
+    let first = start(&s.app).await;
+    let second = start(&s.app).await;
+    let cookies = format!("{}; {}", first.cookie, second.cookie);
+    for flow in [&first, &second] {
+        s.idp.vouch(flow, person()).await;
+        let request = Request::post("/enroll/callback/oidc")
+            .header("Content-Type", "application/json")
+            .header("Cookie", &cookies)
+            .body(Body::from(
+                json!({"state": flow.state, "code": "the-code"}).to_string(),
+            ))
+            .unwrap();
+        let response = s.app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        // Only the cookie of this sign-in is removed.
+        let name = flow.cookie.split_once('=').unwrap().0;
+        let removed: Vec<_> = response.headers().get_all("set-cookie").iter().collect();
+        assert_eq!(removed.len(), 1);
+        let removed = removed[0].to_str().unwrap();
+        assert!(removed.starts_with(&format!("{name}=; ")), "{removed}");
+        assert!(removed.contains("Max-Age=0"), "{removed}");
+    }
+}
+
+#[tokio::test]
+async fn a_state_cannot_add_attributes_to_a_cookie() {
+    let s = setup().await;
+    let flow = start(&s.app).await;
+    let state = format!("{}=x; Domain=example.test", flow.state);
+    let request = Request::post("/enroll/callback/oidc")
+        .header("Content-Type", "application/json")
+        .header("Cookie", &flow.cookie)
+        .body(Body::from(json!({"state": state, "code": "c"}).to_string()))
+        .unwrap();
+    let response = s.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(!response.headers().contains_key("set-cookie"));
+    assert_eq!(response.headers()["cache-control"], "no-store");
 }
 
 #[tokio::test]

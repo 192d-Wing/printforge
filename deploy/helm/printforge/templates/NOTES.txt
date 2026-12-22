@@ -10,7 +10,9 @@ IMPORTANT: Before this deployment is production-ready, you MUST:
   1. Replace placeholder secrets:
      - {{ include "printforge.fullname" . }}-postgresql  (database password)
      - {{ include "printforge.fullname" . }}-rustfs       (S3 credentials)
-     - {{ include "printforge.fullname" . }}-jwt          (P-384 public key)
+     {{- if not .Values.apiGateway.jwtPublicKeySecret }}
+     - {{ include "printforge.jwtPublicKeySecret" . }}          (P-384 public key)
+     {{- end }}
 
   2. Provision TLS certificates:
      {{- if .Values.tls.certManager.enabled }}
@@ -23,7 +25,7 @@ IMPORTANT: Before this deployment is production-ready, you MUST:
          --cert=server.crt --key=server.key -n {{ .Release.Namespace }}
      {{- end }}
      The key must be ECDSA P-384, or RSA of at least 3072 bits.
-     {{- if not .Values.tls.certManager.enabled }}
+     {{- if and .Values.driverService.enabled (not .Values.tls.certManager.enabled) }}
      The driver service needs its own certificate in the secret
      {{ default (printf "%s-driver-service-tls" (include "printforge.fullname" .)) .Values.driverService.tls.existingSecret }}.
      {{- end }}
@@ -35,9 +37,15 @@ SERVICES:
     {{- if .Values.ingress.enabled }}
     External: {{ range .Values.ingress.hosts }}{{ .host }}{{ end }}
     {{- end }}
+    {{- if .Values.apiGateway.web.enabled }}
+    Web application: at "/" of the same address
+    {{- end }}
+
+  {{- if .Values.driverService.enabled }}
 
   Driver Service (IPPS):
     Internal: {{ include "printforge.fullname" . }}-driver-service.{{ .Release.Namespace }}.svc:{{ .Values.driverService.service.port }}
+  {{- end }}
 
   {{- if .Values.cacheNode.enabled }}
   Cache Node:

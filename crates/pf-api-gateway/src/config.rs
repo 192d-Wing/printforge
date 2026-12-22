@@ -186,6 +186,8 @@ pub struct GatewayConfig {
     pub trusted_proxies: Vec<IpNet>,
     /// Timeouts and limits of client connections.
     pub connections: ConnectionConfig,
+    /// Directory with the built admin web application. `None` leaves it out.
+    pub web_dir: Option<PathBuf>,
 }
 
 /// What a client can hold open. Applies after the TLS handshake, which has
@@ -368,6 +370,7 @@ impl Default for GatewayConfig {
             database: DatabaseConfig::default(),
             trusted_proxies: Vec::new(),
             connections: ConnectionConfig::default(),
+            web_dir: None,
         }
     }
 }
@@ -440,6 +443,7 @@ impl GatewayConfig {
     /// | `PF_GW_RATE_LIMIT_PER_IP_RPS` | `rate_limit.per_ip_rps` | `100` |
     /// | `PF_GW_RATE_LIMIT_PER_IP_BURST` | `rate_limit.per_ip_burst` | `200` |
     /// | `PF_GW_TRUSTED_PROXIES` | `trusted_proxies` | `10.42.0.0/16,192.0.2.10/32` |
+    /// | `PF_GW_WEB_DIR` | `web_dir` | `/usr/share/printforge/web` |
     /// | `PF_GW_HEADER_READ_TIMEOUT` | `connections.header_read_timeout_secs` | `10` |
     /// | `PF_GW_IDLE_TIMEOUT` | `connections.idle_timeout_secs` | `75` |
     /// | `PF_GW_MAX_CONNECTIONS` | `connections.max_connections` | `4096` |
@@ -520,6 +524,10 @@ impl GatewayConfig {
             cfg.trusted_proxies = parse_networks(&v)
                 .map_err(|e| anyhow::anyhow!("invalid PF_GW_TRUSTED_PROXIES '{v}': {e}"))?;
         }
+
+        cfg.web_dir = std::env::var_os("PF_GW_WEB_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
 
         if let Ok(v) = std::env::var("PF_GW_MAX_BODY_SIZE") {
             cfg.max_body_size = v

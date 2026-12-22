@@ -124,6 +124,7 @@ fn wired_test_state_with_key(user_svc: Option<Arc<dyn UserService>>, dec: Decodi
         report_service: None,
         enroll: None,
         login: None,
+        web: None,
         db: None,
         audit_sink: None,
     }

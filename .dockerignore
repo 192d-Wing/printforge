@@ -3,6 +3,12 @@
 
 # Build artifacts
 target/
+**/node_modules/
+**/dist/
+
+# Local settings
+.claude/
+**/.env*
 
 # Development keys
 .dev-keys/

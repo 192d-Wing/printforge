@@ -35,6 +35,7 @@ use crate::login::{LoginService, PgLoginFlowStore};
 use crate::middleware::audit::AuditSink;
 use crate::router::build_router;
 use crate::tls::{CertificateStore, TlsListener, server_config};
+use crate::web::WebApp;
 
 /// Connections reserved for writing audit events.
 const AUDIT_CONNECTIONS: u32 = 3;
@@ -99,6 +100,8 @@ pub struct AppState {
     ///
     /// **NIST 800-53 Rev 5:** IA-2, IA-8 — Identification and Authentication
     pub login: Option<Arc<LoginService>>,
+    /// The admin web application, if this gateway serves it.
+    pub web: Option<Arc<WebApp>>,
 
     /// Connection pool checked by `/readyz`. The gateway is not ready without
     /// one.
@@ -136,6 +139,19 @@ impl AppState {
             Arc::clone(&audit_sink),
         )?;
         info!(enabled = login.is_some(), "OIDC sign-in");
+        let web = config
+            .web_dir
+            .as_deref()
+            .map(|dir| {
+                WebApp::load(dir).map_err(|e| {
+                    format!(
+                        "cannot load the web application from {}: {e}",
+                        dir.display()
+                    )
+                })
+            })
+            .transpose()?;
+        info!(enabled = web.is_some(), "web application");
         Ok(Self {
             config,
             jwt_decoding_key,
@@ -163,6 +179,7 @@ impl AppState {
             )))),
             enroll: None,
             login: login.map(Arc::new),
+            web: web.map(Arc::new),
             audit_sink: Some(audit_sink),
             db: Some(pool),
         })
@@ -214,6 +231,7 @@ impl std::fmt::Debug for AppState {
             .field("report_service", &self.report_service.is_some())
             .field("enroll", &self.enroll.is_some())
             .field("login", &self.login.is_some())
+            .field("web", &self.web.is_some())
             .field("db", &self.db.is_some())
             .field("audit_sink", &self.audit_sink.is_some())
             .finish()
@@ -460,6 +478,7 @@ mod tests {
             report_service: None,
             enroll: None,
             login: None,
+            web: None,
             db: None,
             audit_sink: None,
         };

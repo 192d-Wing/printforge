@@ -10,7 +10,10 @@
 {{- end }}
 {{- $fullname := include "printforge.fullname" . }}
 {{- $issuer := required "tls.certManager.issuerRef.name is required when cert-manager is enabled" .Values.tls.certManager.issuerRef.name }}
-{{- $secrets := dict "api-gateway" (printf "%s-tls" $fullname) "driver-service" (printf "%s-driver-service-tls" $fullname) }}
+{{- $secrets := dict "api-gateway" (printf "%s-tls" $fullname) }}
+{{- if .Values.driverService.enabled }}
+{{- $_ := set $secrets "driver-service" (printf "%s-driver-service-tls" $fullname) }}
+{{- end }}
 {{- range $service, $secret := $secrets }}
 ---
 apiVersion: cert-manager.io/v1

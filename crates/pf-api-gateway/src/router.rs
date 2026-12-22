@@ -34,7 +34,8 @@ use crate::server::AppState;
 /// **NIST 800-53 Rev 5:** AC-3 — Access Enforcement
 /// All other routes require `RequireAuth`. The `/enroll/**` prefix is a
 /// single allowlist entry covering the banner, sign-in and the driver catalog
-/// — those endpoints fire BEFORE a user has a session.
+/// — those endpoints fire BEFORE a user has a session. The files of the web
+/// application are public too; they answer whatever no route matches.
 pub const PUBLIC_ROUTES: &[&str] = &["/healthz", "/readyz", "/enroll/**"];
 
 /// Build the complete `Axum` router with all middleware layers.
@@ -77,7 +78,10 @@ pub fn build_router(state: AppState) -> Router {
     if let Some(login) = state.login.clone() {
         enroll = enroll.merge(crate::login::login_routes(login).with_state(()));
     }
-    limited = limited.nest("/enroll", enroll);
+    limited = limited
+        .nest("/enroll", enroll)
+        .fallback(crate::web::serve)
+        .layer(Extension(state.web.clone()));
 
     if state.config.rate_limit.enabled {
         limited = limited.layer(from_fn_with_state(
@@ -245,6 +249,7 @@ mod tests {
             report_service: None,
             enroll: None,
             login: None,
+            web: None,
             db: None,
             audit_sink: None,
         }
@@ -324,6 +329,80 @@ mod tests {
             .unwrap();
         let resp = app.oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn nist_ac3_web_pages_do_not_hide_the_api() {
+        // NIST 800-53 Rev 5: AC-3, SC-5, SC-18
+        // Evidence: pages are public and carry their protections, API routes
+        // stay closed next to them, and the rate limit covers both.
+        let dir = std::env::temp_dir().join(format!("pf-router-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        std::fs::write(dir.join("index.html"), "<p>PrintForge</p>").unwrap();
+        std::fs::write(dir.join("assets/a-1.js"), "1").unwrap();
+        std::fs::write(dir.join("assets/a-1.js.gz"), "gz").unwrap();
+        let web = crate::web::WebApp::load(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let mut config = GatewayConfig::default();
+        config.rate_limit.per_ip_rps = 1;
+        config.rate_limit.per_ip_burst = 11;
+        let app = build_router(AppState {
+            config: Arc::new(config),
+            web: Some(Arc::new(web)),
+            ..test_state()
+        });
+        let send = |method: &str, uri: &str| {
+            let request = Request::builder()
+                .method(method)
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap();
+            app.clone().oneshot(request)
+        };
+
+        for uri in ["/", "/users/0000000000", "/login/callback?code=x"] {
+            let resp = send("GET", uri).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+            assert_eq!(resp.headers()["content-type"], "text/html; charset=utf-8");
+            assert_eq!(resp.headers()["cache-control"], "no-cache");
+            assert_eq!(
+                resp.headers()["content-security-policy"],
+                "frame-ancestors 'none'"
+            );
+            assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
+        }
+        let script = send("GET", "/assets/a-1.js").await.unwrap();
+        assert_eq!(
+            script.headers()["cache-control"],
+            "public, max-age=31536000, immutable"
+        );
+        assert!(!script.headers().contains_key("content-encoding"));
+        for (accepted, compressed) in [("br, gzip", true), ("gzip;q=0", false)] {
+            let request = Request::builder()
+                .uri("/assets/a-1.js")
+                .header("accept-encoding", accepted)
+                .body(Body::empty())
+                .unwrap();
+            let resp = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(resp.headers().contains_key("content-encoding"), compressed);
+            let mut vary = resp.headers().get_all("vary").iter();
+            assert!(vary.any(|v| v == "accept-encoding"));
+            let body = axum::body::to_bytes(resp.into_body(), 9).await.unwrap();
+            assert_eq!(body, if compressed { "gz" } else { "1" });
+        }
+
+        for (method, uri, status) in [
+            ("GET", "/api/v1/jobs", StatusCode::UNAUTHORIZED),
+            ("GET", "/api/v1/nothing", StatusCode::NOT_FOUND),
+            ("GET", "/api", StatusCode::NOT_FOUND),
+            ("GET", "/enroll/banner", StatusCode::NOT_FOUND),
+            ("POST", "/", StatusCode::NOT_FOUND),
+            ("GET", "/", StatusCode::TOO_MANY_REQUESTS),
+        ] {
+            let resp = send(method, uri).await.unwrap();
+            assert_eq!(resp.status(), status, "{method} {uri}");
+        }
     }
 
     #[tokio::test]

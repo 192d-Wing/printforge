@@ -76,11 +76,18 @@ Service account name.
 {{- end }}
 
 {{/*
+Secret with the public key that verifies session tokens.
+*/}}
+{{- define "printforge.jwtPublicKeySecret" -}}
+{{- default (printf "%s-jwt" (include "printforge.fullname" .)) .Values.apiGateway.jwtPublicKeySecret }}
+{{- end }}
+
+{{/*
 Image reference for a component.
 Usage: {{ include "printforge.image" (dict "root" . "image" .Values.apiGateway.image) }}
 */}}
 {{- define "printforge.image" -}}
-{{- $tag := default .root.Values.global.image.tag .image.tag -}}
+{{- $tag := coalesce .image.tag .root.Values.global.image.tag .root.Chart.AppVersion -}}
 {{- printf "%s/%s:%s" .root.Values.global.image.registry .image.repository $tag -}}
 {{- end }}
 
