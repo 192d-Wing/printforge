@@ -205,6 +205,7 @@ check_status() {
     echo "  export PF_DB_USER=printforge_gateway"
     echo "  export PF_DB_PASSWORD=printforge-dev-only"
     echo "  export PF_DB_SSL_MODE=disable   # local container only"
+    echo "  export PF_GW_INSECURE_HTTP=true   # local development only"
     echo "  export PF_NATS_URL=nats://localhost:4222"
     echo "  export PF_AUTH_OIDC_ISSUER_URL=http://localhost:8180/realms/printforge"
     echo "  export PF_AUTH_OIDC_CLIENT_ID=printforge-api"

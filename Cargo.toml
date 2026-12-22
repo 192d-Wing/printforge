@@ -57,9 +57,11 @@ async-nats = "0.53"
 aws-sdk-s3 = "1"
 aws-config = "1"
 
-# Cryptography (FIPS 140-3 path)
+# Cryptography (this build does not link a FIPS-validated module)
 ring = "0.17"
 rustls = { version = "0.23", features = ["aws_lc_rs"] }
+tokio-rustls = { version = "0.26", default-features = false }
+aws-lc-rs = "1"
 x509-parser = "0.16"
 rcgen = "0.13"
 

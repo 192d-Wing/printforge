@@ -9,6 +9,10 @@ metadata:
     {{- include "printforge.componentLabels" (dict "root" . "component" "api-gateway") | nindent 4 }}
 spec:
   type: {{ .Values.apiGateway.service.type }}
+  {{- if ne .Values.apiGateway.service.type "ClusterIP" }}
+  # Keeps client addresses, which the rate limits and audit records use.
+  externalTrafficPolicy: Local
+  {{- end }}
   ports:
     - port: {{ .Values.apiGateway.service.port }}
       targetPort: https

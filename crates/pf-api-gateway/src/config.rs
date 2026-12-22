@@ -39,11 +39,14 @@ impl Default for JwtValidationConfig {
 pub struct GatewayConfig {
     /// Socket address to bind the HTTPS listener.
     pub listen_addr: SocketAddr,
-    /// TLS configuration. Required in production — the gateway MUST NOT
-    /// serve plaintext HTTP.
+    /// Certificate and key of the HTTPS listener. The gateway does not start
+    /// without them unless `insecure_http` is set.
     ///
     /// **NIST 800-53 Rev 5:** SC-8 — Transmission Confidentiality
     pub tls: Option<TlsConfig>,
+    /// Serve plain HTTP. Only for development, or where a proxy on the same
+    /// host or a service mesh encrypts the traffic.
+    pub insecure_http: bool,
     /// JWT validation configuration.
     ///
     /// **NIST 800-53 Rev 5:** IA-5 — Authenticator Management
@@ -146,6 +149,7 @@ impl Default for GatewayConfig {
         Self {
             listen_addr: SocketAddr::from(([0, 0, 0, 0], 8443)),
             tls: None,
+            insecure_http: false,
             jwt: JwtValidationConfig::default(),
             rate_limit: RateLimitConfig::default(),
             cors: CorsConfig::default(),
@@ -215,6 +219,9 @@ impl GatewayConfig {
     /// | Variable | Field | Example |
     /// |---|---|---|
     /// | `PF_GW_LISTEN_ADDR` | `listen_addr` | `0.0.0.0:8443` |
+    /// | `PF_GW_TLS_CERT` | `tls.cert_path` | `/etc/printforge/tls/tls.crt` |
+    /// | `PF_GW_TLS_KEY` | `tls.key_path` | `/etc/printforge/tls/tls.key` |
+    /// | `PF_GW_INSECURE_HTTP` | `insecure_http` | `false` |
     /// | `PF_GW_JWT_ISSUER` | `jwt.issuer` | `printforge` |
     /// | `PF_GW_JWT_AUDIENCE` | `jwt.audience` | `printforge-api` |
     /// | `PF_GW_JWT_PUBLIC_KEY_PEM` | `jwt.public_key_pem` | PEM string |
@@ -242,6 +249,17 @@ impl GatewayConfig {
             cfg.listen_addr = v
                 .parse()
                 .map_err(|e| anyhow::anyhow!("invalid PF_GW_LISTEN_ADDR '{v}': {e}"))?;
+        }
+
+        cfg.tls = tls_files(
+            std::env::var("PF_GW_TLS_CERT").ok(),
+            std::env::var("PF_GW_TLS_KEY").ok(),
+        )?;
+
+        if let Ok(v) = std::env::var("PF_GW_INSECURE_HTTP") {
+            cfg.insecure_http = v
+                .parse()
+                .map_err(|e| anyhow::anyhow!("invalid PF_GW_INSECURE_HTTP '{v}': {e}"))?;
         }
 
         if let Ok(v) = std::env::var("PF_GW_JWT_ISSUER") {
@@ -335,6 +353,25 @@ impl GatewayConfig {
     }
 }
 
+/// Pairs the certificate and key paths. Setting only one is an error, so that a
+/// typo cannot turn TLS off.
+fn tls_files(
+    cert: Option<String>,
+    key: Option<String>,
+) -> Result<Option<TlsConfig>, anyhow::Error> {
+    let present = |path: Option<String>| path.filter(|p| !p.is_empty());
+    match (present(cert), present(key)) {
+        (Some(cert), Some(key)) => Ok(Some(TlsConfig {
+            cert_path: cert.into(),
+            key_path: key.into(),
+            ca_bundle_path: None,
+            require_client_cert: false,
+        })),
+        (None, None) => Ok(None),
+        _ => anyhow::bail!("PF_GW_TLS_CERT and PF_GW_TLS_KEY must be set together"),
+    }
+}
+
 /// Parses a comma-separated list of CIDR networks. Blank entries are skipped.
 fn parse_networks(list: &str) -> Result<Vec<IpNet>, ipnet::AddrParseError> {
     list.split(',')
@@ -353,6 +390,18 @@ mod tests {
         assert_eq!(parse_networks("").unwrap(), vec![]);
         assert_eq!(parse_networks("10.0.0.0/8, fd00::/8,").unwrap().len(), 2);
         assert!(parse_networks("10.0.0.0/8,proxy.example").is_err());
+    }
+
+    #[test]
+    fn nist_sc8_tls_needs_both_files() {
+        // NIST 800-53 Rev 5: SC-8 — Transmission Confidentiality
+        // Evidence: half a TLS configuration is an error, not plain HTTP.
+        let path = || Some("/tls/file".to_string());
+        assert!(tls_files(path(), path()).unwrap().is_some());
+        assert!(tls_files(None, Some(String::new())).unwrap().is_none());
+        assert!(tls_files(path(), None).is_err());
+        assert!(tls_files(Some(String::new()), path()).is_err());
+        assert!(!GatewayConfig::default().insecure_http);
     }
 
     #[test]
