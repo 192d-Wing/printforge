@@ -273,8 +273,13 @@ jobs:
               --username "$REGISTRY_USER" \
               --password-stdin
           TARGET="${REGISTRY}/${IMAGE_NAMESPACE}/charts"
-          helm push helm-output/printforge-${{ steps.version.outputs.version }}.tgz \
-            "oci://${TARGET,,}"
+          # The registry can fail to find the first upload to a new package.
+          for attempt in 1 2 3; do
+            helm push "helm-output/printforge-${{ steps.version.outputs.version }}.tgz" \
+              "oci://${TARGET,,}" && exit 0
+            sleep 10
+          done
+          exit 1
 
   # ─── GitHub release ────────────────────────────────────────────────────────
   create-release:
@@ -356,16 +361,24 @@ jobs:
             echo "CHANGELOG_EOF"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Create GitHub Release
+      # The repository has immutable releases: nothing can be attached once a
+      # release is published. So it stays a draft until every file is there.
+      - name: Create draft release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: PrintForge ${{ github.ref_name }}
           body: ${{ steps.changelog.outputs.changelog }}
-          draft: false
+          draft: true
           prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-alpha') || contains(github.ref_name, '-beta') }}
           files: |
             sbom-output/*.cdx.json
             helm-output/*.tgz
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the release
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
