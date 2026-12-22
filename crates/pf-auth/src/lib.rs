@@ -8,7 +8,7 @@
 //! - SAML 2.0 SP-initiated SSO (DISA E-ICAM on SIPR)
 //! - CAC/PIV X.509 certificate validation (both enclaves)
 //! - OCSP/CRL revocation checking
-//! - JWT issuance for authenticated sessions (Ed25519 via `ring`)
+//! - JWT issuance for authenticated sessions (Ed25519 via `aws-lc-rs`)
 //! - CAC PIN validation state machine
 //! - Axum middleware extractors for authentication and authorization
 //!
