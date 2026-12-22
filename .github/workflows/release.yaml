@@ -17,6 +17,9 @@ env:
   RUSTFLAGS: "-D warnings"
   REGISTRY: ${{ secrets.REGISTRY_URL || 'ghcr.io' }}
   IMAGE_NAMESPACE: ${{ secrets.REGISTRY_NAMESPACE || github.repository }}
+  # Without a registry of its own, the release goes to GitHub's and uses the
+  # workflow's token. That token must never be sent to another registry.
+  REGISTRY_USER: ${{ secrets.REGISTRY_USERNAME || github.actor }}
 
 jobs:
   # ─── CI gates (must pass before any release artifacts are produced) ────────
@@ -26,7 +29,6 @@ jobs:
     # The secrets context is not available in `if:`, so later jobs read these.
     outputs:
       has_cosign_key: ${{ steps.secrets.outputs.has_cosign_key }}
-      has_registry_login: ${{ steps.secrets.outputs.has_registry_login }}
     services:
       postgres:
         image: postgres:16
@@ -50,10 +52,8 @@ jobs:
         id: secrets
         env:
           COSIGN_KEY: ${{ secrets.COSIGN_KEY }}
-          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
         run: |
           echo "has_cosign_key=$([ -n "$COSIGN_KEY" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          echo "has_registry_login=$([ -n "$REGISTRY_USERNAME" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
         with:
@@ -115,8 +115,8 @@ jobs:
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
-          username: ${{ secrets.REGISTRY_USERNAME }}
-          password: ${{ secrets.REGISTRY_PASSWORD }}
+          username: ${{ env.REGISTRY_USER }}
+          password: ${{ secrets.REGISTRY_PASSWORD || (secrets.REGISTRY_URL == '' && secrets.GITHUB_TOKEN) || '' }}
 
       - name: Build and push image
         id: build
@@ -127,7 +127,7 @@ jobs:
           push: true
           tags: |
             ${{ steps.image.outputs.name }}:${{ steps.image.outputs.version }}
-            ${{ steps.image.outputs.name }}:latest
+            ${{ !contains(github.ref_name, '-') && format('{0}:latest', steps.image.outputs.name) || '' }}
           labels: |
             org.opencontainers.image.title=${{ matrix.service }}
             org.opencontainers.image.version=${{ steps.image.outputs.version }}
@@ -213,8 +213,8 @@ jobs:
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
-          username: ${{ secrets.REGISTRY_USERNAME }}
-          password: ${{ secrets.REGISTRY_PASSWORD }}
+          username: ${{ env.REGISTRY_USER }}
+          password: ${{ secrets.REGISTRY_PASSWORD || (secrets.REGISTRY_URL == '' && secrets.GITHUB_TOKEN) || '' }}
 
       - name: Attach SBOM to image
         env:
@@ -265,11 +265,12 @@ jobs:
           retention-days: 365
 
       - name: Push Helm chart to OCI registry
-        if: needs.ci-gate.outputs.has_registry_login == 'true'
+        env:
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD || (secrets.REGISTRY_URL == '' && secrets.GITHUB_TOKEN) || '' }}
         run: |
-          echo "${{ secrets.REGISTRY_PASSWORD }}" | \
+          printf '%s' "$REGISTRY_PASSWORD" | \
             helm registry login "${{ env.REGISTRY }}" \
-              --username "${{ secrets.REGISTRY_USERNAME }}" \
+              --username "$REGISTRY_USER" \
               --password-stdin
           TARGET="${REGISTRY}/${IMAGE_NAMESPACE}/charts"
           helm push helm-output/printforge-${{ steps.version.outputs.version }}.tgz \
