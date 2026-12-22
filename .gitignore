@@ -44,3 +44,6 @@ node_modules/
 
 # sqlx offline cache
 .sqlx/
+
+# Internal document, kept outside this repository
+/docs/threat-model.md
