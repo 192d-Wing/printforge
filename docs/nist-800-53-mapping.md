@@ -55,10 +55,12 @@ and commit convention for traceability.
 
 | ID | Control | Crate | Module | Test Prefix | Commit Scope |
 |----|---------|-------|--------|-------------|-------------|
+| SC-5 | Denial-of-Service Protection | pf-api-gateway | connections.rs, tls.rs, config.rs, router.rs, middleware/rate_limit.rs, middleware/client_ip.rs | nist_sc5_ | sec(api-gateway) |
 | SC-8 | Transmission Confidentiality | pf-api-gateway, pf-driver-service | tls.rs | nist_sc8_ | sec(api-gateway) |
+| SC-10 | Network Disconnect | pf-api-gateway | connections.rs | nist_sc10_ | sec(api-gateway) |
 | SC-12 | Cryptographic Key Management | pf-spool | key_store.rs, encryption.rs | nist_sc12_ | sec(spool) |
-| SC-13 | Cryptographic Protection | pf-common | crypto.rs | nist_sc13_ | sec(common) |
-| SC-17 | PKI Certificates | pf-auth | trust_store.rs | nist_sc17_ | sec(auth) |
+| SC-13 | Cryptographic Protection | pf-common, pf-api-gateway | crypto.rs (pf-common), tls.rs (pf-api-gateway) | nist_sc13_ | sec(common) |
+| SC-17 | PKI Certificates | pf-auth, pf-api-gateway | trust_store.rs (pf-auth), tls.rs (pf-api-gateway) | nist_sc17_ | sec(auth) |
 | SC-28 | Protection of Info at Rest | pf-spool | encryption.rs | nist_sc28_ | sec(spool) |
 
 ## System and Information Integrity (SI)
