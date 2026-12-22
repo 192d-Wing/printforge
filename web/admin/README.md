@@ -4,6 +4,8 @@ React + Vite + TypeScript SPA for the `PrintForge` admin dashboard.
 
 ## Develop
 
+Requires Node.js 20.19+ or 22.12+ (the minimum for Vite 8).
+
 ```bash
 npm install
 VITE_API_TARGET=http://localhost:8443 npm run dev

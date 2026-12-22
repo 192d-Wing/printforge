@@ -83,6 +83,24 @@ jobs:
         env:
           DATABASE_URL: postgres://printforge:testpassword@localhost:5432/printforge_test
 
+  # ─── Admin web ────────────────────────────────────────────────────────────
+  web-admin:
+    name: Admin Web (typecheck + build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/admin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/admin/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+
   # ─── Cargo deny ──────────────────────────────────────────────────────────
   deny:
     name: Cargo Deny (licenses + advisories)
