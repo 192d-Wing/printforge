@@ -61,7 +61,10 @@ use crate::middleware::rate_limit::{BucketConfig, RateLimitResult, RateLimiter};
 
 /// Cookie that ties a sign-in to the browser that started it. The prefix makes
 /// browsers refuse it from any other host and without `Secure`.
-const COOKIE: &str = "__Host-pf_login";
+///
+/// The `state` of the sign-in follows this prefix, so that sign-ins in several
+/// tabs do not replace each other's cookie.
+const COOKIE_PREFIX: &str = "__Host-pf_login_";
 
 /// Time the user has to sign in at the provider, in seconds.
 const FLOW_TTL_SECS: u32 = 600;
@@ -342,7 +345,12 @@ async fn start(State(service): State<Arc<LoginService>>, req: Request<Body>) -> 
     let body = StartResponse {
         redirect_url: redirect_url.into(),
     };
-    with_cookie(Json(body).into_response(), &secret, FLOW_TTL_SECS)
+    with_cookie(
+        Json(body).into_response(),
+        &pending.state,
+        &secret,
+        FLOW_TTL_SECS,
+    )
 }
 
 #[derive(Serialize)]
@@ -408,13 +416,17 @@ async fn callback(State(service): State<Arc<LoginService>>, req: Request<Body>) 
             .copied()
             .unwrap_or_default(),
     };
-    let browser = cookie(req.headers()).map(browser_hash);
+    let (parts, body) = req.into_parts();
+    let req = Request::from_parts(parts.clone(), body);
     let Json(answer) = match Json::<OidcCallback>::from_request(req, &()).await {
         Ok(answer) => answer,
         Err(rejection) => return rejection.into_response(),
     };
 
-    let response = match service.sign_in(attempt, browser, &answer).await {
+    let browser = cookie(&parts.headers, &answer.state).map(browser_hash);
+    let started_here = browser.is_some();
+
+    let mut response = match service.sign_in(attempt, browser, &answer).await {
         Ok(session) => Json(session).into_response(),
         Err(refusal) => {
             let status = refusal.status;
@@ -429,7 +441,13 @@ async fn callback(State(service): State<Arc<LoginService>>, req: Request<Body>) 
             .into_response()
         }
     };
-    with_cookie(response, "", 0)
+    if started_here {
+        // The state is the name of a cookie that the browser sent, so it cannot
+        // add attributes to this one.
+        return with_cookie(response, &answer.state, "", 0);
+    }
+    no_store(&mut response);
+    response
 }
 
 impl LoginService {
@@ -663,25 +681,34 @@ fn browser_hash(cookie: &str) -> Vec<u8> {
     pf_common::crypto::sha384(cookie.as_bytes())
 }
 
-fn cookie(headers: &HeaderMap) -> Option<&str> {
+/// The value of the cookie that [`start`] set for the sign-in `state`.
+fn cookie<'a>(headers: &'a HeaderMap, state: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find_map(|(name, value)| (name == COOKIE && !value.is_empty()).then_some(value))
+        .find_map(|(name, value)| {
+            (name.strip_prefix(COOKIE_PREFIX) == Some(state) && !value.is_empty()).then_some(value)
+        })
 }
 
-/// Set the sign-in cookie, or remove it when `max_age` is 0, and keep the
-/// response out of every cache.
-fn with_cookie(mut response: Response, value: &str, max_age: u32) -> Response {
-    let cookie =
-        format!("{COOKIE}={value}; Path=/; Max-Age={max_age}; Secure; HttpOnly; SameSite=Strict");
-    let headers = response.headers_mut();
+/// Set the cookie of the sign-in `state`, or remove it when `max_age` is 0, and
+/// keep the response out of every cache.
+fn with_cookie(mut response: Response, state: &str, value: &str, max_age: u32) -> Response {
+    let cookie = format!(
+        "{COOKIE_PREFIX}{state}={value}; Path=/; Max-Age={max_age}; Secure; HttpOnly; SameSite=Strict"
+    );
     if let Ok(cookie) = HeaderValue::from_str(&cookie) {
-        headers.insert(header::SET_COOKIE, cookie);
+        response.headers_mut().insert(header::SET_COOKIE, cookie);
     }
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    no_store(&mut response);
     response
+}
+
+fn no_store(response: &mut Response) {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
 }

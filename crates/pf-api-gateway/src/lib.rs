@@ -24,6 +24,7 @@ pub mod routes;
 pub mod server;
 pub mod tls;
 pub mod validation;
+pub mod web;
 
 // Re-exports for convenience.
 pub use config::{BackgroundConfig, GatewayConfig};

@@ -62,6 +62,7 @@ fn test_state_with_key(dec: DecodingKey) -> AppState {
         report_service: None,
         enroll: None,
         login: None,
+        web: None,
         db: None,
         audit_sink: None,
     }
