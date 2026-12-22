@@ -186,14 +186,14 @@ impl ReportRepository for PgReportRepository {
         // Audited: interpolates only constants, `$n` placeholders and integers.
         let row = sqlx::query_as::<_, ReportRow>(sqlx::AssertSqlSafe(format!(
             "WITH claimed AS (\
-                SELECT id FROM reports \
+                SELECT id AS claimed_id FROM reports \
                 WHERE state = 'Pending' \
                 ORDER BY requested_at \
                 FOR UPDATE SKIP LOCKED \
                 LIMIT 1\
              ) \
              UPDATE reports SET state = 'Generating' \
-             FROM claimed WHERE reports.id = claimed.id \
+             FROM claimed WHERE reports.id = claimed_id \
              RETURNING {SELECT_COLUMNS}"
         )))
         .fetch_optional(&self.pool)

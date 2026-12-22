@@ -82,6 +82,28 @@ jobs:
         run: cargo nextest run --workspace
         env:
           DATABASE_URL: postgres://printforge:testpassword@localhost:5432/printforge_test
+      - name: Create roles, apply migrations and seed
+        run: |
+          for f in scripts/dev-roles.sql migrations/*.sql scripts/seed-dev.sql; do
+            echo "$f"
+            psql -q -v ON_ERROR_STOP=1 -f "$f"
+          done
+        env:
+          PGHOST: localhost
+          PGUSER: printforge
+          PGPASSWORD: testpassword
+          PGDATABASE: printforge_test
+      # Connects as the application role, not the owner, so that missing
+      # grants and a writable audit trail both fail here.
+      - name: Run end-to-end tests
+        run: cargo test -p pf-api-gateway --test e2e_live -- --ignored
+        env:
+          PF_E2E_ENABLED: "1"
+          PF_DB_HOST: localhost
+          PF_DB_NAME: printforge_test
+          PF_DB_USER: printforge_gateway
+          PF_DB_PASSWORD: printforge-dev-only
+          PF_DB_SSL_MODE: disable
 
   # ─── Admin web ────────────────────────────────────────────────────────────
   web-admin:

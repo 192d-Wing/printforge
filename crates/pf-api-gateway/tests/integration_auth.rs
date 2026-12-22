@@ -18,6 +18,12 @@ use tower::ServiceExt;
 use pf_api_gateway::config::{GatewayConfig, JwtValidationConfig};
 use pf_api_gateway::router::build_router;
 use pf_api_gateway::server::AppState;
+use pf_common::identity::{Edipi, Role};
+use pf_user_provisioning::user::{ProvisioningSource, UserPreferences};
+use pf_user_provisioning::{
+    DefaultUserService, InMemoryUserRepository, ProvisionedUser, UserRepository, UserService,
+    UserStatus,
+};
 
 /// JWT claims matching the `PrintForgeClaims` structure from pf-auth.
 #[derive(Debug, Serialize, Deserialize)]
@@ -77,7 +83,7 @@ fn test_state_with_key(dec: DecodingKey) -> AppState {
     AppState {
         config: Arc::new(config),
         jwt_decoding_key: Some(Arc::new(dec)),
-        user_service: None,
+        user_service: Some(user_service()),
         job_service: None,
         fleet_service: None,
         accounting_service: None,
@@ -85,7 +91,32 @@ fn test_state_with_key(dec: DecodingKey) -> AppState {
         alert_service: None,
         report_service: None,
         enroll: None,
+        db: None,
+        audit_sink: None,
     }
+}
+
+/// The account every token in this file is issued for.
+fn user_service() -> Arc<dyn UserService> {
+    let now = chrono::Utc::now();
+    let repo = InMemoryUserRepository::new();
+    repo.create(&ProvisionedUser {
+        id: uuid::Uuid::new_v4(),
+        edipi: Edipi::new("1234567890").unwrap(),
+        display_name: "DOE, TEST T.".to_string(),
+        organization: "Test Unit".to_string(),
+        site_id: String::new(),
+        roles: vec![Role::User, Role::FleetAdmin],
+        cost_centers: vec![],
+        preferences: UserPreferences::default(),
+        status: UserStatus::Active,
+        provisioning_source: ProvisioningSource::Jit,
+        created_at: now,
+        updated_at: now,
+        last_login_at: None,
+    })
+    .unwrap();
+    Arc::new(DefaultUserService::new(Box::new(repo)))
 }
 
 /// Issue a test JWT with the given roles and expiry.

@@ -91,6 +91,28 @@ impl ApiError {
         }
     }
 
+    /// Create a 409 Conflict error.
+    #[must_use]
+    pub fn conflict(request_id: Uuid) -> Self {
+        Self {
+            status: StatusCode::CONFLICT,
+            message: "the record was changed by another request".to_string(),
+            request_id,
+            internal: None,
+        }
+    }
+
+    /// Create a 501 Not Implemented error.
+    #[must_use]
+    pub fn not_implemented(request_id: Uuid) -> Self {
+        Self {
+            status: StatusCode::NOT_IMPLEMENTED,
+            message: "not implemented".to_string(),
+            request_id,
+            internal: None,
+        }
+    }
+
     /// Create a 429 Too Many Requests error with a `Retry-After` hint.
     #[must_use]
     pub fn too_many_requests(request_id: Uuid, retry_after_secs: u64) -> Self {

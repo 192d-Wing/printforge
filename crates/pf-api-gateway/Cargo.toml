@@ -27,6 +27,8 @@ serde_json = { workspace = true }
 tracing = { workspace = true }
 thiserror = { workspace = true }
 uuid = { workspace = true }
+sqlx = { workspace = true }
+ipnet = { workspace = true }
 chrono = { workspace = true }
 
 # HTTP framework
@@ -50,7 +52,6 @@ path = "src/main.rs"
 [dev-dependencies]
 tokio-test = { workspace = true }
 proptest = { workspace = true }
-sqlx = { workspace = true }
 
 [lints]
 workspace = true

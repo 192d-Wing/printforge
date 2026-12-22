@@ -17,8 +17,9 @@ and commit convention for traceability.
    serve as continuous compliance evidence. Run `cargo nextest run -E 'test(nist_)'`
    to execute all NIST evidence tests.
 
-3. **eMASS:** The `pf-audit` crate generates eMASS-formatted evidence artifacts
-   on demand via the `/api/v1/audit/nist-evidence` endpoint.
+3. **eMASS:** Evidence export is not available yet. `pf-audit` can format eMASS
+   artifacts, but `/api/v1/audit/nist-evidence` returns 501 until the evidence
+   is matched to real audit events.
 
 ## Access Control (AC)
 

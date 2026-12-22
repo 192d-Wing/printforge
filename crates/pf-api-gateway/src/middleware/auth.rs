@@ -17,8 +17,8 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use jsonwebtoken::DecodingKey;
-use pf_auth::middleware::HasJwtConfig;
-use pf_common::identity::{Identity, Role};
+use pf_auth::middleware::{AccountError, HasJwtConfig};
+use pf_common::identity::{Edipi, Identity, Role};
 use serde::Serialize;
 
 pub use pf_auth::middleware::{AuthRejection, RequireAuth};
@@ -37,6 +37,10 @@ impl HasJwtConfig for AppState {
     fn jwt_audience(&self) -> &str {
         &self.config.jwt.audience
     }
+
+    fn account_roles(&self, edipi: &Edipi) -> Result<Vec<Role>, AccountError> {
+        pf_admin_ui::state::account_roles(self.user_service.as_ref(), edipi)
+    }
 }
 
 /// Check whether an identity holds an admin-level role (`FleetAdmin` or `SiteAdmin`).
@@ -46,6 +50,14 @@ pub fn is_admin(identity: &Identity) -> bool {
         .roles
         .iter()
         .any(|r| matches!(r, Role::FleetAdmin | Role::SiteAdmin(_)))
+}
+
+/// Check whether an identity holds the `FleetAdmin` role.
+///
+/// Use this, not [`is_admin`], on routes that do not apply site scope.
+#[must_use]
+pub fn is_fleet_admin(identity: &Identity) -> bool {
+    satisfies_role(identity, MinRole::FleetAdmin)
 }
 
 /// Check whether an identity holds the `Auditor` role.

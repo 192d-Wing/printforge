@@ -14,14 +14,18 @@ use crate::error::ValidationError;
 pub struct PrinterId(String);
 
 impl PrinterId {
-    /// Create a new `PrinterId`, validating the `PRN-` prefix and 4+ character suffix.
+    /// Create a new `PrinterId`, validating the `PRN-` prefix, the
+    /// length (at most 64) and the characters (ASCII letters, digits, `-`, `_`).
     ///
     /// # Errors
     ///
     /// Returns `ValidationError::InvalidPrinterId` if the format is invalid.
     pub fn new(raw: &str) -> Result<Self, ValidationError> {
         let trimmed = raw.trim();
-        if !trimmed.starts_with("PRN-") || trimmed.len() < 5 {
+        let valid_chars = trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        if !trimmed.starts_with("PRN-") || !(5..=64).contains(&trimmed.len()) || !valid_chars {
             return Err(ValidationError::InvalidPrinterId(raw.to_string()));
         }
         Ok(Self(trimmed.to_string()))

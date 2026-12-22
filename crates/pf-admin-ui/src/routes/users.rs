@@ -12,20 +12,24 @@ use axum::{Json, Router};
 use std::collections::HashMap;
 
 use pf_accounting::QuotaStatusResponse;
-use pf_auth::middleware::RequireAuth;
+use pf_auth::middleware::{AuditDetails, RequireAuth};
 use pf_common::identity::{Edipi, SiteId};
 use pf_common::policy::QuotaStatus;
 use pf_user_provisioning::{ProvisionedUser, UserFilter, UserStatus};
 
 use crate::error::AdminUiError;
 use crate::scope::{
-    derive_scope, require_can_grant_role, require_target_site_access, scope_to_installations,
+    derive_scope, derive_write_scope, require_can_change_roles, require_target_site_access,
+    scope_to_installations, validate_requested_roles,
 };
 use crate::state::AdminState;
 use crate::user_mgmt::{RoleAssignmentRequest, UserListResponse, UserSummary};
 
 /// Default page size when the client does not specify one.
 const DEFAULT_PAGE_SIZE: usize = 25;
+
+/// Longest accepted reason for a role change, in bytes.
+const MAX_REASON_LEN: usize = 1024;
 
 /// Build the `/users` router.
 pub fn router() -> Router<AdminState> {
@@ -119,16 +123,31 @@ async fn list_users(
 async fn update_roles(
     State(state): State<AdminState>,
     RequireAuth(identity): RequireAuth,
+    audit: AuditDetails,
     Path(edipi_str): Path<String>,
     Json(request): Json<RoleAssignmentRequest>,
 ) -> Result<Json<UserSummary>, AdminUiError> {
-    let scope = derive_scope(&identity.roles)?;
+    let scope = derive_write_scope(&identity.roles)?;
     let users_svc = state
         .users
         .as_ref()
         .ok_or(AdminUiError::ServiceUnavailable { service: "users" })?;
 
     let edipi = Edipi::new(&edipi_str).map_err(AdminUiError::Validation)?;
+
+    // AC-5: nobody decides on their own privileges.
+    if edipi == identity.edipi {
+        return Err(AdminUiError::AccessDenied);
+    }
+    if request.reason.trim().is_empty()
+        || request.reason.len() > MAX_REASON_LEN
+        || request.reason.contains(char::is_control)
+    {
+        return Err(AdminUiError::InvalidRequest {
+            message: "a single-line reason of at most 1024 bytes is required",
+        });
+    }
+    validate_requested_roles(&request.roles)?;
 
     // Look up the target's site before applying the update so we can
     // enforce site scope. Fails closed on an unattributed target
@@ -141,20 +160,22 @@ async fn update_roles(
     // don't hold authority over. Site Admins may only grant User or
     // SiteAdmin at their own site; Fleet Admins may grant anything;
     // everyone else is rejected.
-    for role in &request.roles {
-        require_can_grant_role(&identity.roles, role)?;
-    }
+    // The same authority is needed to take a role away.
+    require_can_change_roles(&identity.roles, &existing.roles, &request.roles)?;
 
     tracing::info!(
         caller = %identity.edipi,
         target = %edipi,
         role_count = request.roles.len(),
-        reason = %request.reason,
         "role assignment update"
     );
+    // The reason is free text, so it goes to the audit store and not the log.
+    audit.insert("previous_roles", serde_json::json!(existing.roles));
+    audit.insert("requested_roles", serde_json::json!(request.roles));
+    audit.insert("reason", request.reason);
 
     let updated = users_svc
-        .update_roles(&edipi, request.roles)
+        .update_roles(&edipi, &existing.roles, request.roles)
         .map_err(map_user_error)?;
 
     // Update responses render without a quota (single-user fetch path); the
@@ -216,17 +237,14 @@ async fn get_user_quota(
 
 /// Map a [`pf_user_provisioning::ProvisioningError`] onto the admin-ui error type.
 fn map_user_error(err: pf_user_provisioning::ProvisioningError) -> AdminUiError {
-    if matches!(
-        err,
-        pf_user_provisioning::ProvisioningError::UserNotFound { .. }
-    ) {
-        AdminUiError::NotFound {
+    match err {
+        pf_user_provisioning::ProvisioningError::UserNotFound { .. } => AdminUiError::NotFound {
             entity: "user".to_string(),
-        }
-    } else {
-        AdminUiError::Internal {
-            source: Box::new(err),
-        }
+        },
+        pf_user_provisioning::ProvisioningError::Conflict => AdminUiError::Conflict,
+        other => AdminUiError::Internal {
+            source: Box::new(other),
+        },
     }
 }
 

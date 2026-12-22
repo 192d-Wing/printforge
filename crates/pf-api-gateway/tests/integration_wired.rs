@@ -9,6 +9,8 @@
 //! flow and a mock in-memory `UserService`, verifying end-to-end behavior
 //! of the `/api/v1/users` routes.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -22,8 +24,11 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use pf_api_gateway::config::{GatewayConfig, JwtValidationConfig};
+use pf_api_gateway::middleware::audit::AuditSink;
 use pf_api_gateway::router::build_router;
 use pf_api_gateway::server::AppState;
+use pf_audit::AuditError;
+use pf_common::audit::AuditEvent;
 use pf_common::identity::{Edipi, Role};
 use pf_common::job::CostCenter;
 use pf_user_provisioning::user::{ProvisioningSource, UserPreferences};
@@ -148,6 +153,8 @@ fn wired_test_state_with_key(user_svc: Option<Arc<dyn UserService>>, dec: Decodi
         alert_service: None,
         report_service: None,
         enroll: None,
+        db: None,
+        audit_sink: None,
     }
 }
 
@@ -155,7 +162,7 @@ fn wired_test_state_with_key(user_svc: Option<Arc<dyn UserService>>, dec: Decodi
 fn mock_user_service() -> Arc<dyn UserService> {
     let repo = InMemoryUserRepository::new();
 
-    let alice = make_test_user(
+    let mut alice = make_test_user(
         "1234567890",
         "DOE.ALICE.A.1234567890",
         "Test Unit, Test Base AFB",
@@ -171,6 +178,8 @@ fn mock_user_service() -> Arc<dyn UserService> {
         "Test Unit 2, Test Base AFB",
     );
 
+    // Tokens in these tests carry User or FleetAdmin.
+    alice.roles = vec![Role::User, Role::FleetAdmin];
     repo.create(&alice).unwrap();
     repo.create(&bob).unwrap();
     repo.create(&carol).unwrap();
@@ -421,4 +430,150 @@ async fn nist_ac3_user_cannot_suspend_others() {
 
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}
+
+/// Send a request with `token` and return the status.
+async fn status_of(
+    state: &AppState,
+    token: &str,
+    method: &str,
+    uri: &str,
+    body: &str,
+) -> StatusCode {
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    build_router(state.clone())
+        .oneshot(req)
+        .await
+        .unwrap()
+        .status()
+}
+
+#[tokio::test]
+async fn nist_ac2_suspension_applies_to_tokens_already_issued() {
+    // NIST 800-53 Rev 5: AC-2(3) — Disable Accounts
+    // Evidence: a valid token stops working once its account is suspended.
+    let (enc, dec, _) = generate_test_keys();
+    let state = wired_test_state_with_key(Some(mock_user_service()), dec);
+    let admin = issue_test_token(&enc, "1234567890", &["FleetAdmin"], 3600);
+    let target = issue_test_token(&enc, "0987654321", &["User"], 3600);
+    let own_profile = "/api/v1/users/0987654321";
+
+    let before = status_of(&state, &target, "GET", own_profile, "").await;
+    assert_eq!(before, StatusCode::OK);
+    let suspend = "/api/v1/users/0987654321/suspend";
+    let suspended = status_of(&state, &admin, "POST", suspend, "").await;
+    assert_eq!(suspended, StatusCode::OK);
+    let after = status_of(&state, &target, "GET", own_profile, "").await;
+    assert_eq!(after, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn nist_ac6_token_roles_the_account_lost_are_ignored() {
+    // NIST 800-53 Rev 5: AC-6 — Least Privilege
+    // Evidence: a FleetAdmin token for an account that holds only User gives
+    // no admin access, on either set of routes.
+    let (enc, dec, _) = generate_test_keys();
+    let state = wired_test_state_with_key(Some(mock_user_service()), dec);
+    let token = issue_test_token(&enc, "0987654321", &["User", "FleetAdmin"], 3600);
+    for uri in ["/api/v1/users", "/api/v1/admin/users"] {
+        let status = status_of(&state, &token, "GET", uri, "").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn nist_ac5_admin_cannot_change_own_roles() {
+    // NIST 800-53 Rev 5: AC-5 — Separation of Duties
+    let (enc, dec, _) = generate_test_keys();
+    let state = wired_test_state_with_key(Some(mock_user_service()), dec);
+    let token = issue_test_token(&enc, "1234567890", &["FleetAdmin"], 3600);
+    let body = r#"{"user_id": "1234567890", "roles": ["Auditor"], "reason": "test"}"#;
+    for uri in [
+        "/api/v1/users/1234567890/roles",
+        "/api/v1/admin/users/1234567890/roles",
+    ] {
+        let status = status_of(&state, &token, "PATCH", uri, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn nist_ac3_printer_token_is_not_an_api_token() {
+    // NIST 800-53 Rev 5: AC-3 — Access Enforcement
+    // Evidence: a token issued to release jobs at one printer opens no route.
+    let (enc, dec, _) = generate_test_keys();
+    let state = wired_test_state_with_key(Some(mock_user_service()), dec);
+    let now = Utc::now().timestamp();
+    let claims = TestClaims {
+        sub: "1234567890".to_string(),
+        iss: "printforge".to_string(),
+        aud: "printforge-api".to_string(),
+        exp: now + 900,
+        iat: now,
+        nbf: now,
+        jti: Uuid::new_v4().to_string(),
+        scope: "printer_release".to_string(),
+        roles: vec!["FleetAdmin".to_string()],
+    };
+    let token = encode(&Header::new(Algorithm::EdDSA), &claims, &enc).unwrap();
+    let status = status_of(&state, &token, "GET", "/api/v1/users", "").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn nist_sc5_oversized_body_is_refused() {
+    // NIST 800-53 Rev 5: SC-5 — Denial-of-Service Protection
+    let (enc, dec, _) = generate_test_keys();
+    let state = wired_test_state_with_key(Some(mock_user_service()), dec);
+    let token = issue_test_token(&enc, "1234567890", &["User"], 3600);
+    let body = format!(r#"{{"document_name": "{}"}}"#, "a".repeat(1_100_000));
+    let status = status_of(&state, &token, "POST", "/api/v1/jobs", &body).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+/// Audit store that is down.
+struct FailingSink;
+
+impl AuditSink for FailingSink {
+    fn record(&self, _: AuditEvent) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async {})
+    }
+
+    fn record_required(
+        &self,
+        _: AuditEvent,
+    ) -> Pin<Box<dyn Future<Output = Result<(), AuditError>> + Send + '_>> {
+        Box::pin(async {
+            Err(AuditError::Validation {
+                message: "store is down".to_string(),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn nist_au5_change_is_refused_when_it_cannot_be_audited() {
+    // NIST 800-53 Rev 5: AU-5 — Response to Audit Logging Process Failures
+    // Evidence: with the audit store down, a suspension does not happen.
+    let users = mock_user_service();
+    let (enc, dec, _) = generate_test_keys();
+    let mut state = wired_test_state_with_key(Some(users.clone()), dec);
+    state.audit_sink = Some(Arc::new(FailingSink));
+    let token = issue_test_token(&enc, "1234567890", &["FleetAdmin"], 3600);
+
+    let uri = "/api/v1/users/0987654321/suspend";
+    let status = status_of(&state, &token, "POST", uri, "").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let user = users.get_user(&Edipi::new("0987654321").unwrap()).unwrap();
+    assert_eq!(user.status, UserStatus::Active);
+
+    // Reading is still possible.
+    let status = status_of(&state, &token, "GET", "/api/v1/users", "").await;
+    assert_eq!(status, StatusCode::OK);
 }

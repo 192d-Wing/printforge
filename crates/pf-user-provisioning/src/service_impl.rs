@@ -9,7 +9,6 @@
 //! [`UserRepository`](crate::repository::UserRepository) and applies
 //! business rules (e.g., not-found errors, role update timestamps).
 
-use chrono::Utc;
 use pf_common::identity::{Edipi, Role};
 
 use crate::error::ProvisioningError;
@@ -62,30 +61,26 @@ impl UserService for DefaultUserService {
     ///
     /// **NIST 800-53 Rev 5:** AC-2 — Account Management
     ///
-    /// Fetches the user, replaces their role list, updates `updated_at`, and
-    /// persists via the repository.
+    /// Replaces only the role list, and only if it still equals `expected`.
     fn update_roles(
         &self,
         edipi: &Edipi,
+        expected: &[Role],
         new_roles: Vec<Role>,
     ) -> Result<ProvisionedUser, ProvisioningError> {
-        let mut user =
-            self.repo
-                .find_by_edipi(edipi)?
-                .ok_or_else(|| ProvisioningError::UserNotFound {
-                    detail: "user not found for role update".to_string(),
-                })?;
+        if !self.repo.update_roles(edipi, expected, &new_roles)? {
+            // Tell a missing user from a changed one.
+            self.get_user(edipi)?;
+            return Err(ProvisioningError::Conflict);
+        }
 
         tracing::info!(
-            previous_roles = ?user.roles,
+            previous_roles = ?expected,
             new_roles = ?new_roles,
-            "updating user roles"
+            "user roles updated"
         );
 
-        user.roles = new_roles;
-        user.updated_at = Utc::now();
-        self.repo.update(&user)?;
-        Ok(user)
+        self.get_user(edipi)
     }
 
     /// Suspend a user account.
@@ -112,6 +107,7 @@ mod tests {
     use crate::repository::InMemoryUserRepository;
     use crate::service::UserFilter;
     use crate::user::{ProvisioningSource, UserPreferences};
+    use chrono::Utc;
     use pf_common::identity::Role;
     use pf_common::job::CostCenter;
     use uuid::Uuid;
@@ -248,7 +244,9 @@ mod tests {
 
         let edipi = Edipi::new("1234567890").unwrap();
         let new_roles = vec![Role::User, Role::FleetAdmin];
-        let updated = svc.update_roles(&edipi, new_roles.clone()).unwrap();
+        let updated = svc
+            .update_roles(&edipi, &[Role::User], new_roles.clone())
+            .unwrap();
         assert_eq!(updated.roles, new_roles);
 
         // Verify persistence through a fresh get.
@@ -261,7 +259,7 @@ mod tests {
         let svc = service_with_users(&[]);
 
         let edipi = Edipi::new("0000000000").unwrap();
-        let result = svc.update_roles(&edipi, vec![Role::User]);
+        let result = svc.update_roles(&edipi, &[], vec![Role::User]);
         assert!(matches!(
             result,
             Err(ProvisioningError::UserNotFound { .. })
@@ -305,7 +303,7 @@ mod tests {
 
         let edipi = Edipi::new("1234567890").unwrap();
         let updated = svc
-            .update_roles(&edipi, vec![Role::FleetAdmin, Role::Auditor])
+            .update_roles(&edipi, &[Role::User], vec![Role::FleetAdmin, Role::Auditor])
             .unwrap();
         assert!(updated.roles.contains(&Role::FleetAdmin));
         assert!(updated.roles.contains(&Role::Auditor));
@@ -340,5 +338,24 @@ mod tests {
         // User is still retrievable after suspension.
         let result = svc.get_user(&edipi);
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn nist_ac2_role_update_keeps_suspension_and_detects_conflict() {
+        // NIST 800-53 Rev 5: AC-2(3) — Disable Accounts
+        // Evidence: changing roles does not reactivate a suspended account,
+        // and a change based on outdated roles is refused.
+        let svc = service_with_users(&[test_user("1234567890")]);
+        let edipi = Edipi::new("1234567890").unwrap();
+        svc.suspend_user(&edipi).unwrap();
+
+        let updated = svc
+            .update_roles(&edipi, &[Role::User], vec![Role::Auditor])
+            .unwrap();
+        assert_eq!(updated.status, UserStatus::Suspended);
+
+        let stale = svc.update_roles(&edipi, &[Role::User], vec![Role::FleetAdmin]);
+        assert!(matches!(stale, Err(ProvisioningError::Conflict)));
+        assert_eq!(svc.get_user(&edipi).unwrap().roles, vec![Role::Auditor]);
     }
 }

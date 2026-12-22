@@ -41,7 +41,6 @@ impl<R: ReportRepository + 'static> ReportService for ReportServiceImpl<R> {
             tracing::info!(
                 report_id = %record.id,
                 kind = ?record.kind,
-                requested_by = %record.requested_by,
                 "report enqueued"
             );
             Ok(record)

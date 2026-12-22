@@ -16,6 +16,8 @@ use uuid::Uuid;
 use pf_common::fleet::PrinterId;
 use pf_common::job::{ColorMode, CostCenter, JobId, JobStatus, MediaSize, PrintOptions, Sides};
 
+use pf_auth::AuditDetails;
+
 use crate::error::ApiError;
 use crate::middleware::auth::RequireAuth;
 use crate::server::AppState;
@@ -157,6 +159,12 @@ pub fn router() -> Router<AppState> {
 // Handlers
 // ---------------------------------------------------------------------------
 
+/// Longest document name, cost center code or cost center name accepted.
+const MAX_NAME_LEN: usize = 255;
+
+/// Most jobs returned by one request.
+const MAX_PAGE_SIZE: u32 = 200;
+
 /// Submit a new print job.
 ///
 /// Accepts a `SubmitJobRequest` payload and creates a held Follow-Me job.
@@ -171,6 +179,18 @@ async fn submit_job(
     RequireAuth(identity): RequireAuth,
     Json(req): Json<SubmitJobRequest>,
 ) -> Result<Json<SubmitJobResponse>, ApiError> {
+    let name_len = req.document_name.chars().count();
+    if name_len == 0
+        || name_len > MAX_NAME_LEN
+        || req.cost_center_code.chars().count() > MAX_NAME_LEN
+        || req.cost_center_name.chars().count() > MAX_NAME_LEN
+    {
+        return Err(ApiError::bad_request(
+            Uuid::now_v7(),
+            "document name and cost center must be at most 255 characters",
+        ));
+    }
+
     let svc = state
         .job_service
         .as_ref()
@@ -200,6 +220,10 @@ async fn submit_job(
             pf_job_queue::JobQueueError::Validation(_) => {
                 ApiError::bad_request(Uuid::now_v7(), e.to_string())
             }
+            pf_job_queue::JobQueueError::TooManyHeldJobs => ApiError::bad_request(
+                Uuid::now_v7(),
+                "too many held jobs: release or cancel some first",
+            ),
             other => ApiError::internal(Uuid::now_v7(), other),
         })?;
 
@@ -220,15 +244,16 @@ async fn submit_job(
 async fn list_jobs(
     State(state): State<AppState>,
     RequireAuth(identity): RequireAuth,
-    Query(_params): Query<ListJobsQuery>,
+    Query(params): Query<ListJobsQuery>,
 ) -> Result<Json<ListJobsResponse>, ApiError> {
     let svc = state
         .job_service
         .as_ref()
         .ok_or_else(|| ApiError::service_unavailable(Uuid::now_v7()))?;
 
-    let summaries = svc
-        .list_jobs(identity)
+    let limit = params.limit.unwrap_or(50).min(MAX_PAGE_SIZE);
+    let (summaries, total) = svc
+        .list_jobs(identity, params.status, limit, params.offset.unwrap_or(0))
         .await
         .map_err(|e| ApiError::internal(Uuid::now_v7(), e))?;
 
@@ -243,10 +268,7 @@ async fn list_jobs(
         })
         .collect();
 
-    Ok(Json(ListJobsResponse {
-        jobs,
-        total: 0, // Total count requires a separate count query; using 0 for now.
-    }))
+    Ok(Json(ListJobsResponse { jobs, total }))
 }
 
 /// Get details of a specific job.
@@ -300,6 +322,7 @@ async fn get_job(
 async fn release_job(
     State(state): State<AppState>,
     RequireAuth(identity): RequireAuth,
+    audit: AuditDetails,
     Path(id): Path<String>,
     Json(req): Json<ReleaseJobRequest>,
 ) -> Result<Json<ReleaseJobResponse>, ApiError> {
@@ -315,6 +338,7 @@ async fn release_job(
         JobId::new(parsed_id).map_err(|e| ApiError::bad_request(Uuid::now_v7(), e.to_string()))?;
     let printer_id = PrinterId::new(&req.printer_id)
         .map_err(|_| ApiError::bad_request(Uuid::now_v7(), "invalid printer ID format"))?;
+    audit.insert("printer_id", printer_id.as_str());
 
     let job = svc
         .release_job(identity, job_id, printer_id)
@@ -322,7 +346,8 @@ async fn release_job(
         .map_err(|e| match e {
             pf_job_queue::JobQueueError::NotFound => ApiError::not_found(Uuid::now_v7()),
             pf_job_queue::JobQueueError::Unauthorized => ApiError::forbidden(Uuid::now_v7()),
-            pf_job_queue::JobQueueError::InvalidTransition { .. } => {
+            pf_job_queue::JobQueueError::InvalidTransition { .. }
+            | pf_job_queue::JobQueueError::AlreadyPurged => {
                 ApiError::bad_request(Uuid::now_v7(), e.to_string())
             }
             other => ApiError::internal(Uuid::now_v7(), other),

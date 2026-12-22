@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 PrintForge Contributors
+{{- if and .Values.ingress.enabled (not .Values.apiGateway.trustedProxies) }}
+{{- fail "apiGateway.trustedProxies must list the ingress controller's addresses when ingress.enabled is true (NIST AU-3, SC-5)" }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -21,19 +24,24 @@ data:
   {{- end }}
   # -- PostgreSQL connection (host only; credentials via secret)
   {{- if .Values.postgresql.enabled }}
-  PF_DATABASE_HOST: "{{ include "printforge.fullname" . }}-postgresql"
-  PF_DATABASE_NAME: {{ .Values.postgresql.auth.database | quote }}
+  PF_DB_HOST: {{ default (printf "%s-postgresql" (include "printforge.fullname" .)) .Values.postgresql.host | quote }}
+  PF_DB_PORT: {{ .Values.postgresql.port | quote }}
+  PF_DB_NAME: {{ .Values.postgresql.auth.database | quote }}
+  PF_DB_USER: {{ .Values.postgresql.auth.username | quote }}
+  {{- end }}
+  PF_DB_SSL_MODE: {{ .Values.postgresql.tls.mode | quote }}
+  {{- if .Values.postgresql.tls.caSecret }}
+  PF_DB_CA_BUNDLE: /etc/printforge/db-ca/ca.crt
   {{- end }}
   # -- API Gateway settings
-  PF_GATEWAY_LISTEN_ADDR: "0.0.0.0:{{ .Values.apiGateway.service.port }}"
-  PF_GATEWAY_MAX_BODY_SIZE: {{ .Values.apiGateway.maxBodySize | quote }}
-  PF_GATEWAY_MAX_UPLOAD_SIZE: {{ .Values.apiGateway.maxUploadSize | quote }}
-  PF_GATEWAY_SHUTDOWN_TIMEOUT_SECS: {{ .Values.apiGateway.shutdownTimeoutSecs | quote }}
-  PF_RATE_LIMIT_ENABLED: {{ .Values.apiGateway.rateLimit.enabled | quote }}
-  PF_RATE_LIMIT_PER_IP_RPS: {{ .Values.apiGateway.rateLimit.perIpRps | quote }}
-  PF_RATE_LIMIT_PER_IP_BURST: {{ .Values.apiGateway.rateLimit.perIpBurst | quote }}
-  PF_RATE_LIMIT_PER_USER_RPS: {{ .Values.apiGateway.rateLimit.perUserRps | quote }}
-  PF_RATE_LIMIT_PER_USER_BURST: {{ .Values.apiGateway.rateLimit.perUserBurst | quote }}
+  PF_GW_LISTEN_ADDR: "0.0.0.0:{{ .Values.apiGateway.service.port }}"
+  PF_GW_MAX_BODY_SIZE: {{ .Values.apiGateway.maxBodySize | int64 | quote }}
+  PF_GW_MAX_UPLOAD_SIZE: {{ .Values.apiGateway.maxUploadSize | int64 | quote }}
+  PF_GW_SHUTDOWN_TIMEOUT: {{ .Values.apiGateway.shutdownTimeoutSecs | quote }}
+  PF_GW_RATE_LIMIT_ENABLED: {{ .Values.apiGateway.rateLimit.enabled | quote }}
+  PF_GW_RATE_LIMIT_PER_IP_RPS: {{ .Values.apiGateway.rateLimit.perIpRps | quote }}
+  PF_GW_RATE_LIMIT_PER_IP_BURST: {{ .Values.apiGateway.rateLimit.perIpBurst | quote }}
+  PF_GW_TRUSTED_PROXIES: {{ join "," .Values.apiGateway.trustedProxies | quote }}
   # -- Cache Node settings
   PF_HEARTBEAT_INTERVAL_SECS: {{ .Values.cacheNode.heartbeat.intervalSecs | quote }}
   PF_HEARTBEAT_DDIL_THRESHOLD: {{ .Values.cacheNode.heartbeat.ddilThreshold | quote }}

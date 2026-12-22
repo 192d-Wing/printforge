@@ -13,6 +13,12 @@ use std::time::Instant;
 
 use crate::config::RateLimitConfig;
 
+/// Most buckets kept at once, which bounds memory during an address sweep.
+const MAX_BUCKETS: usize = 50_000;
+
+/// Bucket shared by new clients while the table is full of active ones.
+const OVERFLOW_KEY: &str = "<overflow>";
+
 /// A token-bucket rate limiter that tracks per-key request rates.
 ///
 /// Thread-safe via internal `Mutex`. Designed for moderate cardinality
@@ -60,6 +66,12 @@ impl TokenBucket {
         } else {
             false
         }
+    }
+
+    /// Whether the bucket has refilled completely.
+    fn is_full(&mut self) -> bool {
+        self.refill();
+        self.tokens >= f64::from(self.burst)
     }
 
     /// Estimated seconds until a token is available.
@@ -129,6 +141,17 @@ impl RateLimiter {
     /// Panics if the internal mutex is poisoned.
     pub fn check(&self, key: &str) -> RateLimitResult {
         let mut buckets = self.buckets.lock().expect("rate limiter lock poisoned");
+        let key = if buckets.len() >= MAX_BUCKETS && !buckets.contains_key(key) {
+            // A full bucket holds no state worth keeping.
+            buckets.retain(|_, b| !b.is_full());
+            if buckets.len() >= MAX_BUCKETS {
+                OVERFLOW_KEY
+            } else {
+                key
+            }
+        } else {
+            key
+        };
         let bucket = buckets
             .entry(key.to_string())
             .or_insert_with(|| TokenBucket::new(self.config));
@@ -143,8 +166,17 @@ impl RateLimiter {
     }
 
     /// Check a request by client IP address.
+    ///
+    /// IPv6 clients share a bucket per /64, the smallest block a single host
+    /// can be expected to control.
     pub fn check_ip(&self, ip: IpAddr) -> RateLimitResult {
-        self.check(&ip.to_string())
+        match ip {
+            IpAddr::V4(v4) => self.check(&v4.to_string()),
+            IpAddr::V6(v6) => {
+                let [a, b, c, d, ..] = v6.segments();
+                self.check(&format!("{a:x}:{b:x}:{c:x}:{d:x}::/64"))
+            }
+        }
     }
 }
 
@@ -195,6 +227,38 @@ mod tests {
         let limiter = RateLimiter::new(test_config());
         let ip: IpAddr = "192.168.1.1".parse().unwrap();
         assert_eq!(limiter.check_ip(ip), RateLimitResult::Allowed);
+    }
+
+    #[test]
+    fn nist_sc5_ipv6_clients_share_a_bucket_per_64() {
+        // NIST 800-53 Rev 5: SC-5 — Denial-of-Service Protection
+        // Evidence: rotating addresses inside one /64 does not avoid the limit.
+        let limiter = RateLimiter::new(test_config());
+        for i in 0..5 {
+            let _ = limiter.check_ip(format!("2001:db8::{i}").parse().unwrap());
+        }
+        assert!(matches!(
+            limiter.check_ip("2001:db8::ffff".parse().unwrap()),
+            RateLimitResult::Limited { .. }
+        ));
+        assert_eq!(
+            limiter.check_ip("2001:db8:0:1::1".parse().unwrap()),
+            RateLimitResult::Allowed
+        );
+    }
+
+    #[test]
+    fn nist_sc5_bucket_table_is_bounded() {
+        // NIST 800-53 Rev 5: SC-5 — Denial-of-Service Protection
+        // Evidence: an address sweep cannot grow memory without limit.
+        let limiter = RateLimiter::new(BucketConfig {
+            refill_rate: 0,
+            burst: 1,
+        });
+        for i in 0..=MAX_BUCKETS {
+            let _ = limiter.check(&i.to_string());
+        }
+        assert!(limiter.buckets.lock().unwrap().len() <= MAX_BUCKETS + 1);
     }
 
     #[test]

@@ -85,6 +85,11 @@ async fn generate_chargeback(
     record: &ReportRecord,
     ctx: &ReportContext,
 ) -> Result<GenerationOutcome, String> {
+    // AC-3: the query below has no site filter, so its result must never be
+    // stored as one site's report.
+    if !record.site_id.is_empty() {
+        return Err("chargeback reports cannot be limited to a site".to_string());
+    }
     let report = ctx
         .accounting
         .get_chargeback_report(record.start_date, record.end_date, None)
@@ -402,11 +407,18 @@ async fn maybe_upload(
 
 /// Quote a CSV field when it contains commas, quotes, or newlines.
 fn csv_escape(value: &str) -> String {
-    if value.contains(',') || value.contains('"') || value.contains('\n') {
+    // A leading quote stops spreadsheets from running the cell as a formula.
+    let formula = value.starts_with(['=', '+', '-', '@', '\t', '\r']);
+    let value = if formula {
+        format!("'{value}")
+    } else {
+        value.to_string()
+    };
+    if value.contains([',', '"', '\n', '\r']) {
         let escaped = value.replace('"', "\"\"");
         format!("\"{escaped}\"")
     } else {
-        value.to_string()
+        value
     }
 }
 
@@ -592,6 +604,8 @@ mod tests {
     #[test]
     fn csv_escape_quotes_comma_and_double_quote() {
         assert_eq!(csv_escape("plain"), "plain");
+        assert_eq!(csv_escape("=1+1"), "'=1+1");
+        assert_eq!(csv_escape("@a,b"), "\"'@a,b\"");
         assert_eq!(csv_escape("has, comma"), "\"has, comma\"");
         assert_eq!(csv_escape("has \"quote\""), "\"has \"\"quote\"\"\"");
     }

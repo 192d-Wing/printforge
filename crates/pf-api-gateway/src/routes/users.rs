@@ -12,8 +12,10 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use pf_auth::AuditDetails;
+
 use crate::error::ApiError;
-use crate::middleware::auth::{RequireAuth, is_admin};
+use crate::middleware::auth::{RequireAuth, is_fleet_admin};
 use crate::server::AppState;
 use pf_common::identity::{Edipi, Role};
 
@@ -95,8 +97,10 @@ pub struct SuspendUserResponse {
 
 /// Build the `/users` router.
 ///
-/// - `GET /` and `PATCH /:edipi/roles` and `POST /:edipi/suspend` are admin-only.
-/// - `GET /:edipi` allows the user to view their own profile or admin to view any.
+/// - `GET /` and `PATCH /:edipi/roles` and `POST /:edipi/suspend` are fleet-admin-only.
+///   Site admins use `/api/v1/admin/users`, which applies site scope and limits
+///   the roles they may grant.
+/// - `GET /:edipi` allows the user to view their own profile or a fleet admin to view any.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(list_users))
@@ -109,18 +113,18 @@ pub fn router() -> Router<AppState> {
 // Handlers
 // ---------------------------------------------------------------------------
 
-/// List all users (admin only).
+/// List all users (fleet admin only).
 ///
 /// **NIST 800-53 Rev 5:** AC-2 — Account Management, AC-3 — Access Enforcement.
 ///
 /// # Errors
 ///
-/// Returns `ApiError::forbidden` if the caller is not an admin.
+/// Returns `ApiError::forbidden` if the caller is not a fleet admin.
 async fn list_users(
     State(state): State<AppState>,
     RequireAuth(identity): RequireAuth,
 ) -> Result<Json<ListUsersResponse>, ApiError> {
-    if !is_admin(&identity) {
+    if !is_fleet_admin(&identity) {
         return Err(ApiError::forbidden(Uuid::now_v7()));
     }
 
@@ -154,7 +158,7 @@ async fn list_users(
 
 /// Get user details.
 ///
-/// Users can view their own profile. Admins can view any user.
+/// Users can view their own profile. Fleet admins can view any user.
 ///
 /// **NIST 800-53 Rev 5:** AC-3 — Access Enforcement.
 ///
@@ -169,8 +173,8 @@ async fn get_user(
     let target_edipi = Edipi::new(&edipi)
         .map_err(|_| ApiError::bad_request(Uuid::now_v7(), "invalid EDIPI format"))?;
 
-    // AC-3: non-admins can only view their own profile.
-    if identity.edipi.as_str() != target_edipi.as_str() && !is_admin(&identity) {
+    // AC-3: everyone else can only view their own profile.
+    if identity.edipi.as_str() != target_edipi.as_str() && !is_fleet_admin(&identity) {
         return Err(ApiError::forbidden(Uuid::now_v7()));
     }
 
@@ -197,39 +201,54 @@ async fn get_user(
     }))
 }
 
-/// Update a user's roles (admin only).
+/// Update a user's roles (fleet admin only).
 ///
 /// **NIST 800-53 Rev 5:** AC-2 — Account Management, AC-3 — Access Enforcement.
 ///
 /// # Errors
 ///
-/// Returns `ApiError::forbidden` if the caller is not an admin.
+/// Returns `ApiError::forbidden` if the caller is not a fleet admin.
 async fn update_roles(
     State(state): State<AppState>,
     RequireAuth(identity): RequireAuth,
+    audit: AuditDetails,
     Path(edipi): Path<String>,
     Json(req): Json<UpdateRolesRequest>,
 ) -> Result<Json<UpdateRolesResponse>, ApiError> {
-    if !is_admin(&identity) {
+    if !is_fleet_admin(&identity) {
         return Err(ApiError::forbidden(Uuid::now_v7()));
     }
 
     let target_edipi = Edipi::new(&edipi)
         .map_err(|_| ApiError::bad_request(Uuid::now_v7(), "invalid EDIPI format"))?;
 
+    // AC-5: nobody decides on their own privileges.
+    if target_edipi == identity.edipi {
+        return Err(ApiError::forbidden(Uuid::now_v7()));
+    }
+
     let svc = state
         .user_service
         .as_ref()
         .ok_or_else(|| ApiError::service_unavailable(Uuid::now_v7()))?;
 
+    pf_admin_ui::scope::validate_requested_roles(&req.roles)
+        .map_err(|e| ApiError::bad_request(Uuid::now_v7(), e.to_string()))?;
+
+    let map_error = |e| match e {
+        pf_user_provisioning::ProvisioningError::UserNotFound { .. } => {
+            ApiError::not_found(Uuid::now_v7())
+        }
+        pf_user_provisioning::ProvisioningError::Conflict => ApiError::conflict(Uuid::now_v7()),
+        other => ApiError::internal(Uuid::now_v7(), other),
+    };
+    let existing = svc.get_user(&target_edipi).map_err(map_error)?;
+    audit.insert("previous_roles", serde_json::json!(existing.roles));
+    audit.insert("requested_roles", serde_json::json!(req.roles));
+
     let updated = svc
-        .update_roles(&target_edipi, req.roles)
-        .map_err(|e| match e {
-            pf_user_provisioning::ProvisioningError::UserNotFound { .. } => {
-                ApiError::not_found(Uuid::now_v7())
-            }
-            other => ApiError::internal(Uuid::now_v7(), other),
-        })?;
+        .update_roles(&target_edipi, &existing.roles, req.roles)
+        .map_err(map_error)?;
 
     Ok(Json(UpdateRolesResponse {
         edipi: updated.edipi.as_str().to_string(),
@@ -237,19 +256,19 @@ async fn update_roles(
     }))
 }
 
-/// Suspend a user account (admin only).
+/// Suspend a user account (fleet admin only).
 ///
 /// **NIST 800-53 Rev 5:** AC-2 — Account Management, AC-3 — Access Enforcement.
 ///
 /// # Errors
 ///
-/// Returns `ApiError::forbidden` if the caller is not an admin.
+/// Returns `ApiError::forbidden` if the caller is not a fleet admin.
 async fn suspend_user(
     State(state): State<AppState>,
     RequireAuth(identity): RequireAuth,
     Path(edipi): Path<String>,
 ) -> Result<Json<SuspendUserResponse>, ApiError> {
-    if !is_admin(&identity) {
+    if !is_fleet_admin(&identity) {
         return Err(ApiError::forbidden(Uuid::now_v7()));
     }
 

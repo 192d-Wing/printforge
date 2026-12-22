@@ -104,6 +104,7 @@ mod tests {
             outcome: Outcome::Success,
             source_ip: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
             nist_control: Some("IA-2".to_string()),
+            payload: serde_json::Map::default(),
         }
     }
 

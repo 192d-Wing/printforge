@@ -172,7 +172,7 @@ impl PrinterRepository for PgPrinterRepository {
              location_room, discovery_method, status, toner_k, toner_c, toner_m, toner_y, \
              paper, health_score, total_page_count, registered_at, updated_at, last_polled_at, \
              consecutive_poll_failures) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, \
+             VALUES ($1, $2, $3, $4, $5, $6::inet, $7, $8, $9, $10, $11, $12, $13, $14, $15, \
                      $16, $17, $18, $19, $20, $21, $22, $23, $24)",
         )
         .bind(record.id.as_str())
@@ -212,7 +212,8 @@ impl PrinterRepository for PgPrinterRepository {
 
     async fn get_by_id(&self, id: &PrinterId) -> Result<PrinterRecord, FleetError> {
         let row = sqlx::query_as::<_, PrinterRow>(
-            "SELECT id, vendor, model, serial_number, firmware_version, ip_address, hostname, \
+            "SELECT id, vendor, model, serial_number, firmware_version, \
+             host(ip_address) AS ip_address, hostname, \
              location_installation, location_building, location_floor, location_room, \
              discovery_method, status, toner_k, toner_c, toner_m, toner_y, paper, \
              health_score, total_page_count, registered_at, updated_at, last_polled_at, \
@@ -235,7 +236,7 @@ impl PrinterRepository for PgPrinterRepository {
         // Reserve $1 for the WHERE clause (id)
         if update.ip_address.is_some() {
             param_idx += 1;
-            set_clauses.push(format!("ip_address = ${param_idx}"));
+            set_clauses.push(format!("ip_address = ${param_idx}::inet"));
         }
         if update.hostname.is_some() {
             param_idx += 1;
@@ -366,7 +367,8 @@ impl PrinterRepository for PgPrinterRepository {
         let offset = query.offset.unwrap_or(0);
 
         let sql = format!(
-            "SELECT id, vendor, model, serial_number, firmware_version, ip_address, hostname, \
+            "SELECT id, vendor, model, serial_number, firmware_version, \
+             host(ip_address) AS ip_address, hostname, \
              location_installation, location_building, location_floor, location_room, \
              discovery_method, status, toner_k, toner_c, toner_m, toner_y, paper, \
              health_score, total_page_count, registered_at, updated_at, last_polled_at, \

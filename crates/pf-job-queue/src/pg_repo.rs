@@ -232,18 +232,45 @@ impl JobRepository for PgJobRepository {
         row.try_into_job()
     }
 
-    async fn list_by_owner(&self, owner: &Edipi) -> Result<Vec<JobMetadata>, JobQueueError> {
+    async fn list_by_owner(
+        &self,
+        owner: &Edipi,
+        status: Option<JobStatus>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<(Vec<JobMetadata>, u64), JobQueueError> {
+        let status = status.map(status_to_str);
+
+        let total: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM jobs \
+             WHERE owner_edipi = $1 AND ($2::text IS NULL OR status = $2)",
+        )
+        .bind(owner.as_str())
+        .bind(status)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| JobQueueError::Repository(Box::new(e)))?;
+
         let rows = sqlx::query_as::<_, JobRow>(
             "SELECT id, owner_edipi, document_name, status, copies, sides, color_mode, \
              media_size, cost_center_code, cost_center_name, page_count, \
-             target_printer_id, submitted_at, released_at, completed_at FROM jobs WHERE owner_edipi = $1 ORDER BY submitted_at DESC",
+             target_printer_id, submitted_at, released_at, completed_at FROM jobs \
+             WHERE owner_edipi = $1 AND ($2::text IS NULL OR status = $2) \
+             ORDER BY submitted_at DESC, id LIMIT $3 OFFSET $4",
         )
         .bind(owner.as_str())
+        .bind(status)
+        .bind(i64::from(limit))
+        .bind(i64::from(offset))
         .fetch_all(&self.pool)
         .await
         .map_err(|e| JobQueueError::Repository(Box::new(e)))?;
 
-        rows.into_iter().map(JobRow::try_into_job).collect()
+        let jobs = rows
+            .into_iter()
+            .map(JobRow::try_into_job)
+            .collect::<Result<_, _>>()?;
+        Ok((jobs, u64::try_from(total).unwrap_or(0)))
     }
 
     async fn list_by_status(&self, status: JobStatus) -> Result<Vec<JobMetadata>, JobQueueError> {
@@ -263,7 +290,7 @@ impl JobRepository for PgJobRepository {
     async fn release(&self, id: &JobId, printer_id: &PrinterId) -> Result<(), JobQueueError> {
         let rows_affected = sqlx::query(
             "UPDATE jobs SET status = 'Waiting', target_printer_id = $1, \
-             released_at = NOW() WHERE id = $2",
+             released_at = NOW() WHERE id = $2 AND status = 'Held'",
         )
         .bind(printer_id.as_str())
         .bind(id.as_uuid())
@@ -348,7 +375,8 @@ impl JobRepository for PgJobRepository {
         let uuids: Vec<uuid::Uuid> = ids.iter().map(|id| *id.as_uuid()).collect();
 
         let result = sqlx::query(
-            "UPDATE jobs SET status = 'Purged' WHERE id = ANY($1) AND status != 'Purged'",
+            "UPDATE jobs SET status = 'Purged' WHERE id = ANY($1) \
+             AND status IN ('Held', 'Completed', 'Failed')",
         )
         .bind(&uuids)
         .execute(&self.pool)

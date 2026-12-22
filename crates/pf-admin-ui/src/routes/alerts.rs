@@ -19,7 +19,9 @@ use pf_fleet_mgr::{
 
 use crate::alerts::{Alert, AlertCategory, AlertListResponse, AlertSeverity, AlertState};
 use crate::error::AdminUiError;
-use crate::scope::{derive_scope, require_site_access, scope_to_installations};
+use crate::scope::{
+    derive_scope, derive_write_scope, require_target_site_access, scope_to_installations,
+};
 use crate::state::AdminState;
 
 /// Default page size when the client does not specify one.
@@ -97,7 +99,7 @@ async fn acknowledge_alert(
     RequireAuth(identity): RequireAuth,
     Path(id_str): Path<String>,
 ) -> Result<Json<Alert>, AdminUiError> {
-    let scope = derive_scope(&identity.roles)?;
+    let scope = derive_write_scope(&identity.roles)?;
     let alerts_svc = state
         .alerts
         .as_ref()
@@ -112,9 +114,8 @@ async fn acknowledge_alert(
         .get_by_id(alert_id)
         .await
         .map_err(map_alert_error)?;
-    if !existing.site_id.is_empty() {
-        require_site_access(&scope, &SiteId(existing.site_id.clone()))?;
-    }
+    // Fails closed for an alert without a site: only fleet admins reach it.
+    require_target_site_access(&scope, &existing.site_id)?;
 
     let acked = alerts_svc
         .acknowledge(alert_id, identity.edipi.as_str().to_string())

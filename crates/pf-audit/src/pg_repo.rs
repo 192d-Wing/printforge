@@ -15,6 +15,7 @@ use sqlx::PgPool;
 use crate::error::AuditError;
 use crate::query::{AuditQuery, AuditQueryResult};
 use crate::repository::AuditRepository;
+use crate::writer::AuditWriter;
 
 /// `PostgreSQL`-backed audit repository.
 ///
@@ -31,6 +32,12 @@ impl PgAuditRepository {
     #[must_use]
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+}
+
+impl AuditWriter for PgAuditRepository {
+    async fn write(&self, event: &AuditEvent) -> Result<(), AuditError> {
+        self.insert(event).await
     }
 }
 
@@ -53,7 +60,7 @@ impl AuditRepository for PgAuditRepository {
 
         sqlx::query(
             r"INSERT INTO audit_events (id, timestamp, actor_edipi, action, target, outcome, source_ip, nist_control, payload)
-              VALUES ($1, $2, $3, $4, $5, $6, $7::inet, $8, '{}'::jsonb)",
+              VALUES ($1, $2, $3, $4, $5, $6, $7::inet, $8, $9)",
         )
         .bind(event.id)
         .bind(event.timestamp)
@@ -63,6 +70,7 @@ impl AuditRepository for PgAuditRepository {
         .bind(&outcome_str)
         .bind(event.source_ip.to_string())
         .bind(&event.nist_control)
+        .bind(serde_json::Value::Object(event.payload.clone()))
         .execute(&self.pool)
         .await
         .map_err(AuditError::Persistence)?;
@@ -128,7 +136,8 @@ impl AuditRepository for PgAuditRepository {
         // Count query
         let count_sql = format!("SELECT COUNT(*) as cnt FROM audit_events {where_sql}");
         let data_sql = format!(
-            "SELECT id, timestamp, actor_edipi, action, target, outcome, source_ip, nist_control \
+            "SELECT id, timestamp, actor_edipi, action, target, outcome, \
+             host(source_ip) AS source_ip, nist_control, payload \
              FROM audit_events {where_sql} ORDER BY timestamp DESC LIMIT {limit} OFFSET {offset}"
         );
 
@@ -185,6 +194,7 @@ struct AuditEventRow {
     outcome: String,
     source_ip: String,
     nist_control: Option<String>,
+    payload: sqlx::types::Json<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl AuditEventRow {
@@ -220,6 +230,7 @@ impl AuditEventRow {
             outcome,
             source_ip,
             nist_control: self.nist_control,
+            payload: self.payload.0,
         })
     }
 }

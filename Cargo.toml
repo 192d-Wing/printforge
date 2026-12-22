@@ -97,6 +97,7 @@ url = { version = "2", features = ["serde"] }
 base64 = "0.22"
 bytes = "1"
 futures-util = "0.3"
+ipnet = { version = "2", features = ["serde"] }
 
 # Testing
 proptest = "1"
