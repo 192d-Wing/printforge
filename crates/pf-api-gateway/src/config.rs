@@ -24,7 +24,7 @@ pub struct JwtValidationConfig {
     pub issuer: String,
     /// Expected audience (`aud` claim).
     pub audience: String,
-    /// PEM-encoded Ed25519 public key for signature verification.
+    /// PEM-encoded P-384 public key for signature verification.
     pub public_key_pem: String,
 }
 
@@ -45,8 +45,8 @@ impl Default for JwtValidationConfig {
 pub struct LoginConfig {
     /// The identity provider.
     pub oidc: OidcConfig,
-    /// PEM file with the Ed25519 private key that signs session tokens. It must
-    /// belong to `jwt.public_key_pem`.
+    /// PEM file (PKCS#8) with the P-384 private key that signs session tokens.
+    /// It must belong to `jwt.public_key_pem`.
     pub signing_key_path: PathBuf,
     /// How long a session lasts.
     pub session_ttl: Duration,

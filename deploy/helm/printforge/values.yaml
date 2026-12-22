@@ -142,10 +142,12 @@ apiGateway:
       egress:
         cidrs: []
         port: 443
-    # -- Existing secret with the Ed25519 private key that signs session tokens,
-    # under the key "jwt-private-key" (PKCS#8 PEM). It must belong to the public
-    # key in "<release>-jwt". Do not add it to that secret: other services can
-    # read that one.
+    # -- Existing secret with the ECDSA P-384 private key that signs session
+    # tokens, under the key "jwt-private-key" (PKCS#8 PEM). Create it with
+    # "openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-384
+    # -pkeyopt ec_param_enc:named_curve". It must belong to the public key in
+    # "<release>-jwt", which "openssl pkey -in <private key> -pubout" prints. Do
+    # not add it to that secret: other services can read that one.
     signingKeySecret: ""
     # -- Length of a session, 60 to 3600. Roles that change at the provider take
     # effect at the next sign-in.

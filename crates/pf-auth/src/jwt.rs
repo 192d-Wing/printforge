@@ -5,21 +5,22 @@
 //!
 //! **NIST 800-53 Rev 5:** IA-5, SC-12 — Authenticator & Key Management
 //!
-//! Tokens are signed with Ed25519 (`aws-lc-rs`).
+//! Tokens are signed with ECDSA P-384 and SHA-384 (ES384, RFC 7518 §3.4) by
+//! `aws-lc-rs`.
 //!
-//! **CNSA 2.0 transition:** Ed25519 is not a CNSA algorithm. It stays for now
-//! because every verifier in `PrintForge` expects it. A token
-//! recorded today is worthless later, because it lives at most one hour. The
-//! risk that remains is forgery: a quantum computer could derive the signing key
-//! from the public key, so the change must be finished before one exists. The
-//! next step is ECDSA P-384 (ES384). It needs new keys, and a `kid` so that
-//! verifiers can accept two keys during the change. ML-DSA-87 follows when JOSE
-//! libraries support it.
+//! **CNSA 2.0 transition:** P-384 is allowed only until ML-DSA-87 can replace
+//! it, which needs support in the JOSE library. A token recorded today is
+//! worthless later, because it lives at most one hour. The risk that remains is
+//! forgery: a quantum computer could derive the signing key from the public key,
+//! so the change must be finished before one exists. If it happens while the
+//! system is in use, it also needs a `kid`, so that verifiers can accept two
+//! keys at a time.
 //!
 //! Two token types:
 //! - **Session tokens** (1 hour): web UI sessions
 //! - **Printer-scoped tokens** (15 minutes): per-printer release authorization
 
+use aws_lc_rs::signature::{ECDSA_P384_SHA384_FIXED, ParsedPublicKey};
 use chrono::{Duration, Utc};
 use jsonwebtoken::crypto::{sign, verify};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
@@ -68,14 +69,41 @@ pub struct PrintForgeClaims {
     pub printer_id: Option<String>,
 }
 
+/// Read the public key that verifies tokens from PEM.
+///
+/// The JWT library accepts any elliptic curve key here and then refuses every
+/// token, so the curve and the point are checked now.
+///
+/// **NIST 800-53 Rev 5:** SC-12, SC-13
+///
+/// # Errors
+///
+/// Returns `AuthError::Configuration` if this is not a P-384 public key.
+pub fn verifying_key(public_pem: &[u8]) -> Result<DecodingKey, AuthError> {
+    let invalid = |e: &dyn std::fmt::Display| {
+        AuthError::Configuration(format!("not a P-384 public key with a named curve: {e}"))
+    };
+    // The JWT library would also take the key out of a certificate, without
+    // checking anything else in it.
+    if !public_pem
+        .trim_ascii_start()
+        .starts_with(b"-----BEGIN PUBLIC KEY-----")
+    {
+        return Err(invalid(&"expected PUBLIC KEY in PEM"));
+    }
+    let key = DecodingKey::from_ec_pem(public_pem).map_err(|e| invalid(&e))?;
+    let point = key.try_get_as_bytes().map_err(|e| invalid(&e))?;
+    ParsedPublicKey::new(&ECDSA_P384_SHA384_FIXED, point).map_err(|e| invalid(&e))?;
+    Ok(key)
+}
+
 /// A signing key pair for JWT operations.
 ///
-/// The private key is parsed once, so that no further copies of it are made,
-/// and never shown in `Debug` output.
+/// The private key is erased when this is dropped and never shown in `Debug`
+/// output.
 pub struct JwtKeyPair {
     signing_key: EncodingKey,
-    /// PEM-encoded Ed25519 public key.
-    verifying_key: Vec<u8>,
+    verifying_key: DecodingKey,
 }
 
 impl std::fmt::Debug for JwtKeyPair {
@@ -87,37 +115,35 @@ impl std::fmt::Debug for JwtKeyPair {
 }
 
 impl JwtKeyPair {
-    /// Create a `JwtKeyPair` from raw Ed25519 key material.
+    /// Create a `JwtKeyPair` from a P-384 private key in PKCS#8 PEM and
+    /// its public key.
     ///
     /// # Errors
     ///
     /// Returns `AuthError::Configuration` if the key material is invalid or the
     /// two keys do not belong together.
-    pub fn from_ed25519_pem(
-        private_pem: &SecretString,
-        public_pem: &[u8],
-    ) -> Result<Self, AuthError> {
-        // Validate that the keys are parseable by jsonwebtoken.
-        let enc = EncodingKey::from_ed_pem(private_pem.expose_secret().as_bytes())
-            .map_err(|e| AuthError::Configuration(format!("invalid Ed25519 private key: {e}")))?;
-        let dec = DecodingKey::from_ed_pem(public_pem)
-            .map_err(|e| AuthError::Configuration(format!("invalid Ed25519 public key: {e}")))?;
+    pub fn from_p384_pem(private_pem: &SecretString, public_pem: &[u8]) -> Result<Self, AuthError> {
+        let enc =
+            EncodingKey::from_ec_pem(private_pem.expose_secret().as_bytes()).map_err(|e| {
+                AuthError::Configuration(format!("not a P-384 private key in PKCS#8 PEM: {e}"))
+            })?;
+        let dec = verifying_key(public_pem)?;
 
         // Parsing checks only the PEM wrapper, so sign and verify once to find
         // an unusable or mismatched pair at startup rather than at first login.
         let probe = b"printforge key check";
-        let matches = sign(probe, &enc, Algorithm::EdDSA)
-            .and_then(|sig| verify(&sig, probe, &dec, Algorithm::EdDSA))
-            .map_err(|e| AuthError::Configuration(format!("unusable Ed25519 key pair: {e}")))?;
+        let matches = sign(probe, &enc, Algorithm::ES384)
+            .and_then(|sig| verify(&sig, probe, &dec, Algorithm::ES384))
+            .map_err(|e| AuthError::Configuration(format!("unusable P-384 key pair: {e}")))?;
         if !matches {
             return Err(AuthError::Configuration(
-                "Ed25519 private and public keys do not match".to_string(),
+                "P-384 private and public keys do not match".to_string(),
             ));
         }
 
         Ok(Self {
             signing_key: enc,
-            verifying_key: public_pem.to_vec(),
+            verifying_key: dec,
         })
     }
 }
@@ -159,17 +185,17 @@ pub fn issue_token(
         printer_id,
     };
 
-    let header = Header::new(Algorithm::EdDSA);
+    let header = Header::new(Algorithm::ES384);
     encode(&header, &claims, &key_pair.signing_key)
         .map_err(|e| AuthError::JwtError(format!("failed to sign token: {e}")))
 }
 
-/// Validation rules for every `PrintForge` JWT: `EdDSA` only, with `exp`, `nbf`,
+/// Validation rules for every `PrintForge` JWT: `ES384` only, with `exp`, `nbf`,
 /// `iss` and `aud` all required, well formed and checked (RFC 7519 §4.1).
 ///
 /// **NIST 800-53 Rev 5:** IA-5 — Authenticator Management
 pub(crate) fn strict_validation(issuer: &str, audience: &str) -> Validation {
-    let mut validation = Validation::new(Algorithm::EdDSA);
+    let mut validation = Validation::new(Algorithm::ES384);
     validation.set_required_spec_claims(&["exp", "nbf", "iss", "aud"]);
     validation.set_issuer(&[issuer]);
     validation.set_audience(&[audience]);
@@ -191,13 +217,10 @@ pub fn validate_token(
     key_pair: &JwtKeyPair,
     token: &str,
 ) -> Result<PrintForgeClaims, AuthError> {
-    let decoding_key = DecodingKey::from_ed_pem(&key_pair.verifying_key)
-        .map_err(|e| AuthError::JwtError(format!("verifying key error: {e}")))?;
-
     let validation = strict_validation(&config.issuer, &config.audience);
 
-    let token_data =
-        decode::<PrintForgeClaims>(token, &decoding_key, &validation).map_err(|e| {
+    let token_data = decode::<PrintForgeClaims>(token, &key_pair.verifying_key, &validation)
+        .map_err(|e| {
             if matches!(e.kind(), jsonwebtoken::errors::ErrorKind::ExpiredSignature) {
                 AuthError::TokenExpired
             } else {
@@ -211,12 +234,19 @@ pub fn validate_token(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use aws_lc_rs::encoding::{AsDer, PublicKeyX509Der};
+    use aws_lc_rs::signature::{
+        ECDSA_P256_SHA256_FIXED_SIGNING, ECDSA_P384_SHA384_FIXED_SIGNING, EcdsaKeyPair,
+        EcdsaSigningAlgorithm, Ed25519KeyPair, KeyPair,
+    };
+    use base64::Engine;
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
     use jsonwebtoken::errors::ErrorKind;
     use serde_json::{Value, json};
 
     impl JwtKeyPair {
         /// The public key, for tests in other modules.
-        pub(crate) fn public_pem(&self) -> &[u8] {
+        pub(crate) fn public_key(&self) -> &DecodingKey {
             &self.verifying_key
         }
     }
@@ -240,7 +270,7 @@ pub(crate) mod tests {
 
     /// Sign arbitrary claims, including ones `issue_token` would never produce.
     pub(crate) fn sign_claims(kp: &JwtKeyPair, claims: &Value) -> String {
-        encode(&Header::new(Algorithm::EdDSA), claims, &kp.signing_key).unwrap()
+        encode(&Header::new(Algorithm::ES384), claims, &kp.signing_key).unwrap()
     }
 
     /// Claim sets where one required claim is absent, null or wrongly typed.
@@ -266,48 +296,27 @@ pub(crate) mod tests {
         sets
     }
 
-    /// Generate an Ed25519 key pair for testing using `ring`.
     pub(crate) fn test_key_pair() -> JwtKeyPair {
-        generate_key_pair().1
+        let (private, public) = generate_pems(&ECDSA_P384_SHA384_FIXED_SIGNING);
+        JwtKeyPair::from_p384_pem(&private, public.as_bytes()).expect("valid key pair")
     }
 
-    /// Generate a key pair and also return its private key as PKCS#8 DER.
-    fn generate_key_pair() -> (Vec<u8>, JwtKeyPair) {
-        use ring::signature::{Ed25519KeyPair, KeyPair};
-
-        let rng = ring::rand::SystemRandom::new();
-        let pkcs8_doc = Ed25519KeyPair::generate_pkcs8(&rng).expect("keygen");
-
-        // Convert PKCS#8 to PEM for jsonwebtoken.
-        let pkcs8_bytes = pkcs8_doc.as_ref();
-        let private_pem = format!(
-            "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----",
-            base64::engine::general_purpose::STANDARD.encode(pkcs8_bytes)
-        );
-
-        // Extract the public key.
-        let kp = Ed25519KeyPair::from_pkcs8(pkcs8_bytes).expect("parse pkcs8");
-        let public_key_bytes = kp.public_key().as_ref();
-
-        // Wrap in SPKI DER then PEM.
-        // Ed25519 SPKI prefix: 30 2a 30 05 06 03 2b 65 70 03 21 00
-        let mut spki = vec![
-            0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
-        ];
-        spki.extend_from_slice(public_key_bytes);
-
-        let public_pem = format!(
-            "-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----",
-            base64::engine::general_purpose::STANDARD.encode(&spki)
-        );
-
-        let kp =
-            JwtKeyPair::from_ed25519_pem(&SecretString::from(private_pem), public_pem.as_bytes())
-                .expect("valid key pair");
-        (pkcs8_bytes.to_vec(), kp)
+    /// Generate a key pair on any curve, as PEM.
+    fn generate_pems(curve: &'static EcdsaSigningAlgorithm) -> (SecretString, String) {
+        let pair = EcdsaKeyPair::generate(curve).unwrap();
+        let public: PublicKeyX509Der<'_> = pair.public_key().as_der().unwrap();
+        (
+            pem("PRIVATE KEY", pair.to_pkcs8v1().unwrap().as_ref()).into(),
+            pem("PUBLIC KEY", public.as_ref()),
+        )
     }
 
-    use base64::Engine;
+    fn pem(label: &str, der: &[u8]) -> String {
+        format!(
+            "-----BEGIN {label}-----\n{}\n-----END {label}-----\n",
+            STANDARD.encode(der)
+        )
+    }
 
     #[test]
     fn issue_and_validate_session_token() {
@@ -452,12 +461,14 @@ pub(crate) mod tests {
         // tokens on their own, not only the field types of `PrintForgeClaims`.
         let config = JwtConfig::default();
         let kp = test_key_pair();
-        let key = DecodingKey::from_ed_pem(&kp.verifying_key).unwrap();
         let rules = strict_validation(&config.issuer, &config.audience);
 
-        assert!(decode::<Value>(sign_claims(&kp, &valid_claims()), &key, &rules).is_ok());
+        assert!(
+            decode::<Value>(sign_claims(&kp, &valid_claims()), kp.public_key(), &rules).is_ok()
+        );
         for (name, claims) in bad_claim_sets() {
-            let err = decode::<Value>(sign_claims(&kp, &claims), &key, &rules).unwrap_err();
+            let err =
+                decode::<Value>(sign_claims(&kp, &claims), kp.public_key(), &rules).unwrap_err();
             assert!(
                 matches!(err.kind(), ErrorKind::MissingRequiredClaim(_)),
                 "{name}: {err:?}"
@@ -488,65 +499,128 @@ pub(crate) mod tests {
 
     #[test]
     fn key_pair_rejects_mismatched_or_unusable_keys() {
-        let private_pem = |pkcs8: &[u8]| {
-            SecretString::from(format!(
-                "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----",
-                base64::engine::general_purpose::STANDARD.encode(pkcs8)
-            ))
+        let (private, public) = generate_pems(&ECDSA_P384_SHA384_FIXED_SIGNING);
+        let (_, other) = generate_pems(&ECDSA_P384_SHA384_FIXED_SIGNING);
+        let refused = |private: &SecretString, public: &str| {
+            matches!(
+                JwtKeyPair::from_p384_pem(private, public.as_bytes()),
+                Err(AuthError::Configuration(_))
+            )
         };
-        let (mut pkcs8, kp) = generate_key_pair();
-        assert!(JwtKeyPair::from_ed25519_pem(&private_pem(&pkcs8), &kp.verifying_key).is_ok());
-        let other = test_key_pair().verifying_key;
-        let mismatched = JwtKeyPair::from_ed25519_pem(&private_pem(&pkcs8), &other);
-        assert!(matches!(mismatched, Err(AuthError::Configuration(_))));
-
-        // Same key, but the public half embedded in the PKCS#8 is corrupted.
-        *pkcs8.last_mut().unwrap() ^= 1;
-        let corrupted = JwtKeyPair::from_ed25519_pem(&private_pem(&pkcs8), &kp.verifying_key);
-        assert!(matches!(corrupted, Err(AuthError::Configuration(_))));
+        assert!(!refused(&private, &public));
+        assert!(refused(&private, &other));
+        assert!(refused(&private, ""));
+        assert!(refused(&"".into(), &public));
+        // The private key is not accepted in place of the public one.
+        assert!(refused(&private, private.expose_secret()));
     }
 
     #[test]
-    fn verifies_ed25519_signature_made_by_ring() {
-        // Tokens signed by the previous backend (`ring`) must stay valid.
-        let (pkcs8, kp) = generate_key_pair();
-        let signer = ring::signature::Ed25519KeyPair::from_pkcs8(&pkcs8).unwrap();
-        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-        let message = format!(
-            "{}.{}",
-            b64.encode(r#"{"typ":"JWT","alg":"EdDSA"}"#),
-            b64.encode(valid_claims().to_string())
-        );
-        let signature = b64.encode(signer.sign(message.as_bytes()));
+    fn nist_sc13_only_p384_keys_are_accepted() {
+        // NIST 800-53 Rev 5: SC-13 — Cryptographic Protection
+        // Evidence: keys on a weaker curve, and the Ed25519 keys of earlier
+        // versions, stop the start instead of failing at the first token.
+        let (private, public) = generate_pems(&ECDSA_P384_SHA384_FIXED_SIGNING);
+        let (p256_private, p256_public) = generate_pems(&ECDSA_P256_SHA256_FIXED_SIGNING);
+        let ed = Ed25519KeyPair::generate().unwrap();
+        let ed_der: PublicKeyX509Der<'_> = ed.public_key().as_der().unwrap();
+        let ed_public = pem("PUBLIC KEY", ed_der.as_ref());
+        let ed_private = pem("PRIVATE KEY", ed.to_pkcs8v1().unwrap().as_ref()).into();
 
-        let config = JwtConfig::default();
-        let token = format!("{message}.{signature}");
-        assert!(validate_token(&config, &kp, &token).is_ok());
-        // Ed25519 is deterministic, so both backends give the same signature.
-        let resigned = sign(message.as_bytes(), &kp.signing_key, Algorithm::EdDSA).unwrap();
-        assert_eq!(resigned, signature);
+        assert!(verifying_key(public.as_bytes()).is_ok());
+        // One bit off: the right length, but not a point on the curve.
+        let mut off_curve = STANDARD.decode(public.lines().nth(1).unwrap()).unwrap();
+        *off_curve.last_mut().unwrap() ^= 1;
+        let off_curve = pem("PUBLIC KEY", &off_curve);
+        let certificate = public.replace("PUBLIC KEY", "CERTIFICATE");
+        for bad in [&p256_public, &ed_public, &off_curve, &certificate] {
+            let result = verifying_key(bad.as_bytes());
+            assert!(matches!(result, Err(AuthError::Configuration(_))));
+        }
+        for (bad_private, own_public) in [(p256_private, p256_public), (ed_private, ed_public)] {
+            for public in [&own_public, &public] {
+                assert!(JwtKeyPair::from_p384_pem(&bad_private, public.as_bytes()).is_err());
+            }
+        }
+        assert!(JwtKeyPair::from_p384_pem(&private, public.as_bytes()).is_ok());
     }
 
     #[test]
-    fn rejects_algorithms_other_than_eddsa() {
-        // RFC 8725 §3.1: the public key must not work as an HMAC secret, and
-        // an unsigned token must not pass.
-        let config = JwtConfig::default();
-        let kp = test_key_pair();
-        let hmac = encode(
-            &Header::new(Algorithm::HS256),
-            &valid_claims(),
-            &EncodingKey::from_secret(kp.public_pem()).unwrap(),
-        )
-        .unwrap();
-        assert!(validate_token(&config, &kp, &hmac).is_err());
+    fn verifies_es384_signature_made_by_openssl() {
+        // Made once with `openssl dgst -sha384 -sign`, then converted to the
+        // fixed-length form of RFC 7518 §3.4.
+        let public = b"-----BEGIN PUBLIC KEY-----\n\
+            MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEm0xoxeE1Y8k3/5isixi/Gi0FB7WLK1j1\n\
+            3ImumVx+phZHJWpXc7ebcGLEK1UzVHwCEttU4DAd6RvniX6uKW0N9995aH0zZ2WZ\n\
+            JCB/jDHFJTIbV8htYT2cet4D2w9PkgtG\n\
+            -----END PUBLIC KEY-----";
+        let signature = "nxMQoBva0vA0KgtDuoXbTqk35ilm3G4OlxNUiZSRL4vprzHt5t7GQ1iUBidGqy84MO2bdwn7k4kEHdsA8eepCy6R5CmXREbXB56XXdqRwk45tAtQh7-2_1je5xpm-DkK";
+        let key = verifying_key(public).unwrap();
+        let check = |message: &[u8]| verify(signature, message, &key, Algorithm::ES384).unwrap();
+        assert!(check(b"printforge es384 test vector"));
+        assert!(!check(b"printforge es384 test vectors"));
+    }
 
-        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-        let unsigned = format!(
-            "{}.{}.",
-            b64.encode(r#"{"typ":"JWT","alg":"none"}"#),
-            b64.encode(valid_claims().to_string())
-        );
-        assert!(validate_token(&config, &kp, &unsigned).is_err());
+    #[test]
+    fn nist_sc13_tokens_say_es384_and_nothing_else_is_accepted() {
+        // NIST 800-53 Rev 5: SC-13 — Cryptographic Protection
+        // RFC 8725 §3.1: the public key must not work as an HMAC secret, an
+        // unsigned token must not pass, and a valid signature must not count
+        // under another algorithm's name.
+        let config = JwtConfig::default();
+        let (private, public) = generate_pems(&ECDSA_P384_SHA384_FIXED_SIGNING);
+        let kp = JwtKeyPair::from_p384_pem(&private, public.as_bytes()).unwrap();
+        let header = jsonwebtoken::decode_header(sign_claims(&kp, &valid_claims())).unwrap();
+        assert_eq!(header.alg, Algorithm::ES384);
+        // Both validation paths use these rules. The library also refuses most
+        // other algorithms by key type, so look at the list itself.
+        let rules = strict_validation(&config.issuer, &config.audience);
+        assert_eq!(rules.algorithms, [Algorithm::ES384]);
+
+        for secret in [
+            public.as_bytes(),
+            kp.public_key().try_get_as_bytes().unwrap(),
+        ] {
+            let hmac = encode(
+                &Header::new(Algorithm::HS256),
+                &valid_claims(),
+                &EncodingKey::from_secret(secret).unwrap(),
+            )
+            .unwrap();
+            assert!(validate_token(&config, &kp, &hmac).is_err());
+        }
+
+        let token = |alg: &str, sign_it: bool| {
+            let message = format!(
+                "{}.{}",
+                URL_SAFE_NO_PAD.encode(json!({ "typ": "JWT", "alg": alg }).to_string()),
+                URL_SAFE_NO_PAD.encode(valid_claims().to_string())
+            );
+            let signature = if sign_it {
+                sign(message.as_bytes(), &kp.signing_key, Algorithm::ES384).unwrap()
+            } else {
+                String::new()
+            };
+            let token = format!("{message}.{signature}");
+            decode::<Value>(&token, kp.public_key(), &rules)
+                .map_err(jsonwebtoken::errors::Error::into_kind)
+        };
+        assert!(token("ES384", true).is_ok());
+        assert!(token("ES384", false).is_err());
+        assert!(token("none", false).is_err());
+        assert!(token("none", true).is_err());
+        for alg in ["ES256", "EdDSA", "RS384", "HS384"] {
+            let result = token(alg, true);
+            assert!(
+                matches!(result, Err(ErrorKind::InvalidAlgorithm)),
+                "{alg}: {result:?}"
+            );
+        }
+
+        // A token from before the change to ES384.
+        let ed = Ed25519KeyPair::generate().unwrap();
+        let old_key = EncodingKey::from_ed_der(ed.to_pkcs8v1().unwrap().as_ref());
+        let old = encode(&Header::new(Algorithm::EdDSA), &valid_claims(), &old_key).unwrap();
+        assert!(validate_token(&config, &kp, &old).is_err());
     }
 }

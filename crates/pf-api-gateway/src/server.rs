@@ -47,7 +47,7 @@ const AUDIT_SYSTEM_NAME: &str = "PrintForge";
 pub struct AppState {
     /// Gateway configuration snapshot.
     pub config: Arc<GatewayConfig>,
-    /// Ed25519 public key for JWT signature verification.
+    /// P-384 public key for JWT signature verification.
     ///
     /// **NIST 800-53 Rev 5:** IA-5 — Authenticator Management
     pub jwt_decoding_key: Option<Arc<DecodingKey>>,
@@ -268,8 +268,8 @@ pub async fn run(config: GatewayConfig) -> Result<(), Box<dyn std::error::Error 
         warn!("no JWT public key configured — authentication will reject all requests");
         None
     } else {
-        let key = DecodingKey::from_ed_pem(config.jwt.public_key_pem.as_bytes())
-            .map_err(|e| format!("invalid JWT public key: {e}"))?;
+        let key = pf_auth::jwt::verifying_key(config.jwt.public_key_pem.as_bytes())
+            .map_err(|e| format!("PF_GW_JWT_PUBLIC_KEY_PEM: {e:?}"))?;
         Some(Arc::new(key))
     };
 
