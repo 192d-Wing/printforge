@@ -118,11 +118,15 @@ helm install printforge \
   --set global.image.pullPolicy=IfNotPresent \
   --set postgresql.auth.existingSecret=printforge-db-secret \
   --set rustfs.existingSecret=printforge-rustfs-secret \
-  --set tls.existingSecret=printforge-tls-secret \
-  --set driverService.tls.existingSecret=printforge-driver-tls-secret
+  --set tls.existingSecret=printforge-tls-secret
 ```
 
-For edge (K3s) cache-node deployments, install with the cache-node profile:
+The [chart's README](../helm/printforge/README.md) lists what has to exist
+first and how to turn on sign-in.
+
+For edge (K3s) cache-node deployments, install with the cache-node profile. The
+cache node is not finished: it does not answer its health checks, so Kubernetes
+keeps restarting it.
 
 ```bash
 helm install printforge-edge \
@@ -132,8 +136,7 @@ helm install printforge-edge \
   --create-namespace \
   --set global.image.registry=localhost:5000 \
   --set cacheNode.enabled=true \
-  --set apiGateway.replicas=0 \
-  --set driverService.replicas=0
+  --set apiGateway.replicas=0
 ```
 
 ## Updating the Bundle

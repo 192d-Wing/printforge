@@ -41,6 +41,11 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
+      # Later steps put the tag into shell scripts.
+      - name: Check the tag
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+
       - name: Detect optional secrets
         id: secrets
         env:
@@ -91,14 +96,18 @@ jobs:
       matrix:
         service:
           - pf-api-gateway
-          - pf-driver-service
           - pf-cache-node
     steps:
       - uses: actions/checkout@v4
 
-      - name: Extract version from tag
-        id: version
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: Name the image
+        id: image
+        # The chart asks for the version without the "v", and image names must be
+        # in lower case.
+        run: |
+          IMAGE="${REGISTRY}/${IMAGE_NAMESPACE}/${{ matrix.service }}"
+          echo "name=${IMAGE,,}" >> "$GITHUB_OUTPUT"
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -117,13 +126,11 @@ jobs:
           file: ./Dockerfile
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/${{ matrix.service }}:${{ github.ref_name }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/${{ matrix.service }}:latest
-          build-args: |
-            SERVICE=${{ matrix.service }}
+            ${{ steps.image.outputs.name }}:${{ steps.image.outputs.version }}
+            ${{ steps.image.outputs.name }}:latest
           labels: |
             org.opencontainers.image.title=${{ matrix.service }}
-            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.version=${{ steps.image.outputs.version }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=Apache-2.0
@@ -141,7 +148,7 @@ jobs:
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
         run: |
           cosign sign --key env://COSIGN_KEY \
-            "${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/${{ matrix.service }}@${{ steps.build.outputs.digest }}"
+            "${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}"
 
   # ─── SBOM generation ───────────────────────────────────────────────────────
   sbom:
@@ -184,9 +191,17 @@ jobs:
       matrix:
         service:
           - pf-api-gateway
-          - pf-driver-service
           - pf-cache-node
     steps:
+      - name: Name the image
+        id: image
+        # The chart asks for the version without the "v", and image names must be
+        # in lower case.
+        run: |
+          IMAGE="${REGISTRY}/${IMAGE_NAMESPACE}/${{ matrix.service }}"
+          echo "name=${IMAGE,,}" >> "$GITHUB_OUTPUT"
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
       - uses: sigstore/cosign-installer@v3
 
       - uses: actions/download-artifact@v4
@@ -206,7 +221,7 @@ jobs:
           COSIGN_KEY: ${{ secrets.COSIGN_KEY }}
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
         run: |
-          IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/${{ matrix.service }}:${{ github.ref_name }}"
+          IMAGE="${{ steps.image.outputs.name }}:${{ steps.image.outputs.version }}"
           SBOM_FILE="sbom-output/${{ matrix.service }}.cdx.json"
           if [ -f "$SBOM_FILE" ]; then
             cosign attach sbom --sbom "$SBOM_FILE" "$IMAGE"
@@ -256,8 +271,9 @@ jobs:
             helm registry login "${{ env.REGISTRY }}" \
               --username "${{ secrets.REGISTRY_USERNAME }}" \
               --password-stdin
+          TARGET="${REGISTRY}/${IMAGE_NAMESPACE}/charts"
           helm push helm-output/printforge-${{ steps.version.outputs.version }}.tgz \
-            "oci://${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/charts"
+            "oci://${TARGET,,}"
 
   # ─── GitHub release ────────────────────────────────────────────────────────
   create-release:

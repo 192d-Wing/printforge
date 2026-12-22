@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 PrintForge Contributors
+{{- if .Values.driverService.enabled }}
 {{- if and .Values.tls.existingSecret (eq .Values.tls.existingSecret .Values.driverService.tls.existingSecret) }}
 {{- fail "driverService.tls.existingSecret must not be the gateway's secret (NIST SC-12)" }}
 {{- end }}
@@ -95,3 +96,4 @@ spec:
     matchLabels:
       {{- include "printforge.selectorLabels" (dict "root" . "component" "driver-service") | nindent 6 }}
   {{- end }}
+{{- end }}

@@ -96,8 +96,12 @@ spec:
             type: DirectoryOrCreate
         - name: jwt-keys
           secret:
-            secretName: {{ include "printforge.fullname" . }}-jwt
+            secretName: {{ include "printforge.jwtPublicKeySecret" . }}
             optional: false
+            # Nothing else that the secret may hold, such as a private key.
+            items:
+              - key: jwt-public-key
+                path: jwt-public-key
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi

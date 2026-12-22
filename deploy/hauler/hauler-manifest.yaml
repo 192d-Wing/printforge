@@ -20,7 +20,6 @@ spec:
     # -----------------------------------------------------------------------
     - name: registry.printforge.mil/printforge/pf-api-gateway:0.1.0
     - name: registry.printforge.mil/printforge/pf-cache-node:0.1.0
-    - name: registry.printforge.mil/printforge/pf-driver-service:0.1.0
 
     # -----------------------------------------------------------------------
     # Infrastructure dependencies

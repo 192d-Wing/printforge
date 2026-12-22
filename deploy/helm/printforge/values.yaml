@@ -4,8 +4,9 @@
 # -- Global settings applied to all PrintForge services
 global:
   image:
-    registry: ghcr.io
-    tag: "0.1.0"
+    registry: ghcr.io/192d-wing
+    # -- Defaults to the version of the chart's application
+    tag: ""
     pullPolicy: IfNotPresent
   imagePullSecrets: []
   # -- Log format: "json" (production) or "pretty" (development)
@@ -28,6 +29,10 @@ postgresql:
     # -- Existing secret with the database CA under the key "ca.crt". Public
     # roots are used when empty.
     caSecret: ""
+  # -- Addresses of a database outside this namespace, which the network policy
+  # has to allow. Not needed for pods here with the label
+  # app.kubernetes.io/component=postgresql.
+  egressCidrs: []
   auth:
     database: printforge
     # -- A login that is a member of the printforge_app role. Do not use the
@@ -98,6 +103,11 @@ apiGateway:
   service:
     type: ClusterIP
     port: 8443
+    # -- Traefik reads its settings for the connection to the gateway here. It
+    # needs a ServersTransport with the CA in rootCAs and the serverName
+    # <release>-api-gateway.<namespace>.svc:
+    #   traefik.ingress.kubernetes.io/service.serverstransport: <namespace>-<name>@kubernetescrd
+    annotations: {}
   env:
     PF_LOG_FORMAT: json
     RUST_LOG: info
@@ -146,8 +156,8 @@ apiGateway:
     # tokens, under the key "jwt-private-key" (PKCS#8 PEM). Create it with
     # "openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-384
     # -pkeyopt ec_param_enc:named_curve". It must belong to the public key in
-    # "<release>-jwt", which "openssl pkey -in <private key> -pubout" prints. Do
-    # not add it to that secret: other services can read that one.
+    # jwtPublicKeySecret, which "openssl pkey -in <private key> -pubout" prints.
+    # Do not add it to that secret: other services can read that one.
     signingKeySecret: ""
     # -- Length of a session, 60 to 3600. Roles that change at the provider take
     # effect at the next sign-in.
@@ -162,6 +172,16 @@ apiGateway:
     roleMappings: []
     #  - group_pattern: Print-Site-Admins-*
     #    target_role: SiteAdmin
+  # -- Serve the admin web application at "/". It must share its address with
+  # the API, because the sign-in cookie is not sent anywhere else. The provider
+  # returns users to https://<that address>/login/callback.
+  web:
+    enabled: true
+  # -- Existing secret with the public key that verifies session tokens, under
+  # the key "jwt-public-key" (PEM). When empty, the chart creates
+  # "<release>-jwt" without a key at the first install, replacing any secret of
+  # that name, and nobody can sign in until the key is added.
+  jwtPublicKeySecret: ""
   # -- Rate limiting
   rateLimit:
     enabled: true
@@ -211,7 +231,9 @@ apiGateway:
 # ---------------------------------------------------------------------------
 cacheNode:
   # -- Runs as a DaemonSet on edge (K3s) nodes with label printforge/role=cache-node
-  enabled: true
+  # -- Leave this off: the service does not answer its health checks yet, so
+  # Kubernetes would restart it forever
+  enabled: false
   image:
     repository: printforge/pf-cache-node
     tag: ""
@@ -247,6 +269,8 @@ cacheNode:
 # Driver Service (pf-driver-service) — IPPS endpoint for workstations
 # ---------------------------------------------------------------------------
 driverService:
+  # -- Leave this off: the image does not contain this service yet
+  enabled: false
   replicas: 2
   image:
     repository: printforge/pf-driver-service

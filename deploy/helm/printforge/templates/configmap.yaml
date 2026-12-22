@@ -53,6 +53,9 @@ data:
   # The gateway refuses to start without TLS unless this is set.
   PF_GW_INSECURE_HTTP: "true"
   {{- end }}
+  {{- if .Values.apiGateway.web.enabled }}
+  PF_GW_WEB_DIR: /usr/share/printforge/web
+  {{- end }}
   PF_GW_MAX_BODY_SIZE: {{ .Values.apiGateway.maxBodySize | int64 | quote }}
   PF_GW_MAX_UPLOAD_SIZE: {{ .Values.apiGateway.maxUploadSize | int64 | quote }}
   PF_GW_SHUTDOWN_TIMEOUT: {{ .Values.apiGateway.shutdownTimeoutSecs | quote }}

@@ -7,6 +7,10 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "printforge.componentLabels" (dict "root" . "component" "api-gateway") | nindent 4 }}
+  {{- with .Values.apiGateway.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
   type: {{ .Values.apiGateway.service.type }}
   {{- if ne .Values.apiGateway.service.type "ClusterIP" }}
