@@ -16,16 +16,29 @@ gateway at `VITE_API_TARGET` (defaults to `http://localhost:8443`).
 The gateway serves HTTPS unless it is started with `PF_GW_INSECURE_HTTP=true`,
 which is for local development only.
 
-## Auth (dev mode)
+## Sign-in
 
-The SPA expects a `PrintForge` Ed25519 JWT in `localStorage` under the
-`pf_admin_token` key. In dev, sign in by pasting a token into `/login` —
-the gateway remains the authority for every request.
+`/login` shows the consent banner. Accepting it sends the user to the identity
+provider, which returns to `/login/callback`. That page posts the one-time code
+to the gateway and gets a session token of at most one hour.
 
-A proper OIDC exchange is a planned follow-up: the SPA will run the
-authorize dance with Entra ID / E-ICAM, receive the IdP ID token, and
-POST it to `/api/v1/auth/session` (endpoint yet to land on the gateway)
-in return for a `PrintForge` JWT.
+- The token is kept in `sessionStorage`, separately for each tab. A browser that
+  restores closed tabs can bring it back until it expires.
+- Signing out ends the session in every tab of the browser. It does not sign the user out at
+  the identity provider, and the gateway accepts a copied token until it
+  expires.
+- The gateway needs a provider (`PF_AUTH_OIDC_*`), and its redirect URI must be
+  `<this app>/login/callback`.
+
+For development, `./scripts/dev-setup.sh` starts Keycloak with test users and
+prints the settings for the gateway. Safari refuses the sign-in cookie over
+plain HTTP; use Chrome, Edge or Firefox.
+
+## Test
+
+```bash
+npm test   # Node.js 22.18+ or 24
+```
 
 ## Build
 
@@ -33,9 +46,14 @@ in return for a `PrintForge` JWT.
 npm run build
 ```
 
-Output in `dist/` — deploy to a CDN. The gateway is a separate service
-on its own domain; configure its `cors.allowed_origins` with the SPA's
-origin.
+Output in `dist/`. Serve it from the **same origin** as the gateway, for example
+with an ingress that sends `/api` and `/enroll` to the gateway and everything
+else here. Sign-in does not work across origins, because its cookie is only sent
+to the origin of the page. Answer unknown paths with `index.html`.
+
+The build contains a Content-Security-Policy. The web server should also send
+`Content-Security-Policy: frame-ancestors 'none'`, which a page cannot set for
+itself, and must not log the query string of `/login/callback`.
 
 ## Pages
 

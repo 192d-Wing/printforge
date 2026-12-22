@@ -12,6 +12,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
     "lint": "eslint src --ext ts,tsx"
   },
   "dependencies": {

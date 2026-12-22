@@ -1,5 +1,5 @@
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { clearToken, decodeClaims, getToken } from '../lib/auth';
+import { NavLink, Outlet } from 'react-router-dom';
+import { decodeClaims, endSession, getToken } from '../lib/auth';
 
 const NAV = [
   { path: '/', label: 'Dashboard' },
@@ -11,14 +11,8 @@ const NAV = [
 ];
 
 export default function Layout() {
-  const navigate = useNavigate();
   const token = getToken();
   const claims = token ? decodeClaims(token) : null;
-
-  function logout() {
-    clearToken();
-    navigate('/login');
-  }
 
   return (
     <div className="min-h-screen flex">
@@ -49,7 +43,8 @@ export default function Layout() {
           <div className="text-slate-400">Signed in</div>
           <div className="font-mono truncate">{claims?.sub ?? 'unknown'}</div>
           <button
-            onClick={logout}
+            // RequireAuth then shows the sign-in page.
+            onClick={() => endSession('signed_out')}
             className="mt-2 w-full text-center text-red-300 hover:text-red-200"
           >
             Sign out
