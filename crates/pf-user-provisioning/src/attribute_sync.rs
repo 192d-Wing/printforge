@@ -17,7 +17,7 @@ use crate::claims::NormalizedClaims;
 use crate::config::ProvisioningConfig;
 use crate::cost_center::{extract_cost_center, merge_cost_centers};
 use crate::error::ProvisioningError;
-use crate::role_mapping::evaluate_role_mappings;
+use crate::role_mapping::roles_for;
 use crate::user::ProvisionedUser;
 
 /// Individual attribute that may have changed during synchronization.
@@ -82,46 +82,27 @@ pub fn sync_attributes(
     if changes.contains(ChangedAttribute::DisplayName)
         && let Some(ref name) = claims.display_name
     {
-        info!(
-            old = %user.display_name,
-            new = %name,
-            "display name changed"
-        );
+        info!("display name changed");
         user.display_name.clone_from(name);
     }
 
     if changes.contains(ChangedAttribute::Organization)
         && let Some(ref org) = claims.organization
     {
-        info!(
-            old = %user.organization,
-            new = %org,
-            "organization changed"
-        );
+        info!("organization changed");
         user.organization.clone_from(org);
     }
 
     if changes.contains(ChangedAttribute::SiteId)
         && let Some(ref site) = claims.site_id
     {
-        info!(
-            old = %user.site_id,
-            new = %site,
-            "site_id changed"
-        );
+        info!("site_id changed");
         user.site_id.clone_from(site);
     }
 
     if changes.contains(ChangedAttribute::Roles) {
-        let role_result = evaluate_role_mappings(
-            &config.role_mappings,
-            &claims.groups,
-            config.max_groups_per_user,
-        );
-        if !role_result.roles.is_empty() {
-            info!("roles changed");
-            user.roles = role_result.roles;
-        }
+        info!("roles changed");
+        user.roles = roles_for(config, &claims.groups);
     }
 
     if changes.contains(ChangedAttribute::CostCenters) {
@@ -166,12 +147,9 @@ fn detect_changes(
     }
 
     // Roles (re-evaluate from current group claims).
-    let role_result = evaluate_role_mappings(
-        &config.role_mappings,
-        &claims.groups,
-        config.max_groups_per_user,
-    );
-    if !role_result.roles.is_empty() && role_result.roles != user.roles {
+    let roles = roles_for(config, &claims.groups);
+    let same = roles.len() == user.roles.len() && roles.iter().all(|r| user.roles.contains(r));
+    if !same {
         changed.push(ChangedAttribute::Roles);
     }
 
@@ -299,6 +277,40 @@ mod tests {
         let updated = sync_attributes(&config, user, &claims).unwrap();
         assert!(updated.roles.contains(&Role::User));
         assert!(updated.roles.contains(&Role::FleetAdmin));
+    }
+
+    #[test]
+    fn the_order_of_groups_and_roles_does_not_matter() {
+        let mut config = test_config();
+        config.role_mappings = ["FleetAdmin", "Auditor"]
+            .map(|role| RoleMappingRule {
+                group_pattern: role.to_string(),
+                target_role: role.to_string(),
+            })
+            .to_vec();
+        let mut user = test_user();
+        user.roles = vec![Role::FleetAdmin, Role::Auditor];
+        let mut claims = test_claims();
+        for groups in [["Auditor", "FleetAdmin"], ["FleetAdmin", "Auditor"]] {
+            claims.groups = groups.map(String::from).to_vec();
+            let changes = detect_changes(&config, &user, &claims).unwrap();
+            assert!(!changes.contains(ChangedAttribute::Roles));
+        }
+    }
+
+    #[test]
+    fn nist_ac2_losing_every_group_removes_the_roles() {
+        // NIST 800-53 Rev 5: AC-2, AC-6 — Least Privilege
+        // Evidence: a user removed from all groups does not keep admin roles.
+        let config = test_config();
+        let mut user = test_user();
+        user.roles = vec![Role::User, Role::FleetAdmin];
+        let mut claims = test_claims();
+        for groups in [vec![], vec!["Unrelated".to_string()]] {
+            claims.groups = groups;
+            let updated = sync_attributes(&config, user.clone(), &claims).unwrap();
+            assert_eq!(updated.roles, vec![Role::User]);
+        }
     }
 
     #[test]

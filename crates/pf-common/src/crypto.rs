@@ -39,7 +39,14 @@ pub fn random_bytes(len: usize) -> Result<Vec<u8>, CommonError> {
     Ok(buf)
 }
 
-/// Compute the SHA-256 digest of the given data.
+/// Compute the SHA-384 digest of the given data.
+#[must_use]
+pub fn sha384(data: &[u8]) -> Vec<u8> {
+    digest::digest(&digest::SHA384, data).as_ref().to_vec()
+}
+
+/// Compute the SHA-256 digest of the given data. Only for formats that require
+/// SHA-256; use [`sha384`] otherwise.
 #[must_use]
 pub fn sha256(data: &[u8]) -> Vec<u8> {
     digest::digest(&digest::SHA256, data).as_ref().to_vec()
@@ -80,6 +87,18 @@ mod tests {
         assert_eq!(
             hash,
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
+
+    #[test]
+    fn sha384_matches_fips_180_4_example() {
+        let hex = sha384(b"abc")
+            .iter()
+            .fold(String::new(), |hex, b| hex + &format!("{b:02x}"));
+        assert_eq!(
+            hex,
+            "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed\
+             8086072ba1e7cc2358baeca134c825a7"
         );
     }
 }

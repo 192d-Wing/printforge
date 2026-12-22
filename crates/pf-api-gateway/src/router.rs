@@ -33,8 +33,8 @@ use crate::server::AppState;
 ///
 /// **NIST 800-53 Rev 5:** AC-3 — Access Enforcement
 /// All other routes require `RequireAuth`. The `/enroll/**` prefix is a
-/// single allowlist entry covering banner, driver catalog, and `IdP`
-/// redirect — those endpoints fire BEFORE a user has a session.
+/// single allowlist entry covering the banner, sign-in and the driver catalog
+/// — those endpoints fire BEFORE a user has a session.
 pub const PUBLIC_ROUTES: &[&str] = &["/healthz", "/readyz", "/enroll/**"];
 
 /// Build the complete `Axum` router with all middleware layers.
@@ -68,13 +68,16 @@ pub fn build_router(state: AppState) -> Router {
             .layer(DefaultBodyLimit::max(state.config.max_body_size)),
     );
 
-    // Mount the enrollment portal when configured. Silent no-op when
-    // AppState.enroll is None so the endpoints 404 rather than serve
-    // half-baked responses.
+    // Mounted only when configured, so that the endpoints return 404 rather
+    // than half-baked responses.
+    let mut enroll: Router<AppState> = Router::new();
     if let Some(enroll_state) = state.enroll.clone() {
-        let enroll = pf_enroll_portal::routes::portal_routes().with_state(enroll_state);
-        limited = limited.nest("/enroll", enroll);
+        enroll = enroll.merge(pf_enroll_portal::routes::portal_routes().with_state(enroll_state));
     }
+    if let Some(login) = state.login.clone() {
+        enroll = enroll.merge(crate::login::login_routes(login).with_state(()));
+    }
+    limited = limited.nest("/enroll", enroll);
 
     if state.config.rate_limit.enabled {
         limited = limited.layer(from_fn_with_state(
@@ -241,6 +244,7 @@ mod tests {
             alert_service: None,
             report_service: None,
             enroll: None,
+            login: None,
             db: None,
             audit_sink: None,
         }

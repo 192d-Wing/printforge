@@ -397,7 +397,7 @@ mod tests {
         AuditEvent {
             id: Uuid::new_v4(),
             timestamp: Utc::now(),
-            actor: Edipi::new("1234567890").unwrap(),
+            actor: Some(Edipi::new("1234567890").unwrap()),
             action,
             target: "test-target".to_string(),
             outcome,

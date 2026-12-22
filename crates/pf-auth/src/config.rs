@@ -11,6 +11,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -39,22 +40,93 @@ pub struct AuthConfig {
 /// OIDC provider configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OidcConfig {
-    /// OIDC discovery URL (e.g., `https://login.microsoftonline.com/<tenant>/.well-known/openid-configuration`).
-    pub issuer_url: Url,
+    /// Issuer, exactly as the provider writes it in its tokens (e.g.,
+    /// `https://login.microsoftonline.com/<tenant>/v2.0`). Kept as text because
+    /// it is compared character by character.
+    pub issuer: String,
 
     /// OAuth 2.0 client ID.
     pub client_id: String,
 
-    /// Redirect URI registered with the `IdP`.
-    pub redirect_uri: Url,
+    /// OAuth 2.0 client secret, for a client registered as confidential.
+    #[serde(default, skip_serializing)]
+    pub client_secret: Option<SecretString>,
+
+    /// Redirect URI, exactly as registered with the `IdP`, which compares it
+    /// character by character.
+    pub redirect_uri: String,
 
     /// Scopes to request (default: `["openid", "profile"]`).
     #[serde(default = "default_oidc_scopes")]
     pub scopes: Vec<String>,
+
+    /// Name of the claim that holds the EDIPI and nothing else. There is no
+    /// fallback to another claim, because users can edit some of them.
+    #[serde(default = "default_edipi_claim")]
+    pub edipi_claim: String,
+
+    /// PEM file with the CAs that may have issued the provider's certificate.
+    /// The public web CAs are used when this is not set.
+    #[serde(default)]
+    pub ca_file: Option<PathBuf>,
 }
 
 fn default_oidc_scopes() -> Vec<String> {
     vec!["openid".to_string(), "profile".to_string()]
+}
+
+fn default_edipi_claim() -> String {
+    "edipi".to_string()
+}
+
+impl OidcConfig {
+    /// Read the OIDC settings. Returns `None`, which leaves sign-in disabled,
+    /// when neither the issuer nor the client ID is set.
+    ///
+    /// | Variable | Description |
+    /// |---|---|
+    /// | `PF_AUTH_OIDC_ISSUER_URL` | Issuer, exactly as in the provider's tokens |
+    /// | `PF_AUTH_OIDC_CLIENT_ID` | Client ID |
+    /// | `PF_AUTH_OIDC_CLIENT_SECRET` | Client secret, if the client has one |
+    /// | `PF_AUTH_OIDC_REDIRECT_URI` | Page the provider sends the browser back to |
+    /// | `PF_AUTH_OIDC_SCOPES` | Scopes, separated by spaces |
+    /// | `PF_AUTH_OIDC_EDIPI_CLAIM` | Claim that holds the EDIPI (default `edipi`) |
+    /// | `PF_AUTH_OIDC_CA_FILE` | CAs for the provider's certificate |
+    ///
+    /// `var` looks up a variable by name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError`] if the settings are incomplete or malformed.
+    pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, ConfigError> {
+        // Values from files often end in a line break, which the provider would
+        // take for part of the value.
+        let get = |name: &str| {
+            var(name)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let require = |name: &str| {
+            get(name).ok_or_else(|| ConfigError {
+                var: name.to_string(),
+                message: "required when OIDC sign-in is configured".to_string(),
+            })
+        };
+        if get("PF_AUTH_OIDC_ISSUER_URL").is_none() && get("PF_AUTH_OIDC_CLIENT_ID").is_none() {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            issuer: require("PF_AUTH_OIDC_ISSUER_URL")?,
+            client_id: require("PF_AUTH_OIDC_CLIENT_ID")?,
+            client_secret: get("PF_AUTH_OIDC_CLIENT_SECRET").map(SecretString::from),
+            redirect_uri: require("PF_AUTH_OIDC_REDIRECT_URI")?,
+            scopes: get("PF_AUTH_OIDC_SCOPES").map_or_else(default_oidc_scopes, |v| {
+                v.split_whitespace().map(String::from).collect()
+            }),
+            edipi_claim: get("PF_AUTH_OIDC_EDIPI_CLAIM").unwrap_or_else(default_edipi_claim),
+            ca_file: get("PF_AUTH_OIDC_CA_FILE").map(PathBuf::from),
+        }))
+    }
 }
 
 /// SAML 2.0 Service Provider configuration.
@@ -283,8 +355,8 @@ impl AuthConfig {
     /// when variables are not set.
     ///
     /// This method builds the `certificate`, `jwt`, and `pin` sub-configs
-    /// from environment variables; OIDC and SAML remain `None` (those
-    /// require full file-based config due to URL complexity).
+    /// from environment variables. OIDC and SAML remain `None`; OIDC is read by
+    /// [`OidcConfig::from_vars`].
     ///
     /// # Environment Variables
     ///
@@ -428,6 +500,56 @@ mod tests {
         assert_eq!(cfg.jwt.issuer, default_jwt.issuer);
         assert_eq!(cfg.jwt.audience, default_jwt.audience);
         assert_eq!(cfg.pin.max_attempts, default_pin.max_attempts);
+    }
+
+    fn oidc_from(vars: &[(&str, &str)]) -> Result<Option<OidcConfig>, ConfigError> {
+        OidcConfig::from_vars(|name| {
+            vars.iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| (*v).to_string())
+        })
+    }
+
+    #[test]
+    fn oidc_is_disabled_when_not_configured() {
+        assert!(oidc_from(&[]).unwrap().is_none());
+        assert!(
+            oidc_from(&[("PF_AUTH_OIDC_ISSUER_URL", "")])
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn incomplete_oidc_settings_are_an_error() {
+        let all = [
+            ("PF_AUTH_OIDC_ISSUER_URL", "https://idp.example.mil"),
+            ("PF_AUTH_OIDC_CLIENT_ID", "printforge-api"),
+            ("PF_AUTH_OIDC_REDIRECT_URI", "https://pf.example.mil/cb"),
+        ];
+        let cfg = oidc_from(&all).unwrap().unwrap();
+        // Not turned into "https://idp.example.mil/", which would never match.
+        assert_eq!(cfg.issuer, "https://idp.example.mil");
+        assert_eq!(cfg.edipi_claim, "edipi");
+        for skip in 0..all.len() {
+            let mut partial = all.to_vec();
+            let (name, _) = partial.remove(skip);
+            assert_eq!(oidc_from(&partial).unwrap_err().var, name);
+        }
+    }
+
+    #[test]
+    fn oidc_client_secret_is_never_shown() {
+        let cfg = oidc_from(&[
+            ("PF_AUTH_OIDC_ISSUER_URL", "https://idp.example.mil"),
+            ("PF_AUTH_OIDC_CLIENT_ID", "printforge-api"),
+            ("PF_AUTH_OIDC_CLIENT_SECRET", "hunter2-test-value"),
+            ("PF_AUTH_OIDC_REDIRECT_URI", "https://pf.example.mil/cb"),
+        ])
+        .unwrap()
+        .unwrap();
+        assert!(!format!("{cfg:?}").contains("hunter2"));
+        assert!(!serde_json::to_string(&cfg).unwrap().contains("hunter2"));
     }
 
     #[test]

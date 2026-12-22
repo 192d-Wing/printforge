@@ -18,6 +18,8 @@
 //!   applied, in that order, by the database owner
 //! - `PF_DB_*` pointing at that database, with `PF_DB_USER=printforge_gateway`
 
+mod common;
+
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -30,6 +32,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use pf_api_gateway::config::{GatewayConfig, JwtValidationConfig};
+use pf_api_gateway::login::LoginFlowStore;
 use pf_api_gateway::reports_generator::{ReportContext, build_report_generator};
 use pf_api_gateway::router::build_router;
 use pf_api_gateway::server::AppState;
@@ -37,6 +40,7 @@ use pf_common::audit::{AuditEvent, EventKind, Outcome};
 use pf_common::config::DatabaseConfig;
 use pf_common::identity::Edipi;
 use pf_reports::{ReportState, ReportWorker};
+use pf_user_provisioning::UserRepository;
 
 // ---------------------------------------------------------------------------
 // Guard: skip tests when infrastructure is not available
@@ -143,6 +147,7 @@ async fn live_app_state(dec: DecodingKey) -> AppState {
     };
     let pool = live_pool().await;
     AppState::with_database(Arc::new(config), Some(Arc::new(dec)), pool.clone(), pool)
+        .expect("application state")
 }
 
 /// Send one request with a token for `sub` and return the status and body.
@@ -758,7 +763,7 @@ async fn nist_au12_hostile_input_cannot_suppress_or_flood_records() {
     sink.record(AuditEvent {
         id,
         timestamp: chrono::Utc::now(),
-        actor: Edipi::new("0000000000").unwrap(),
+        actor: Some(Edipi::new("0000000000").unwrap()),
         action: EventKind::PolicyAllow,
         target: "test".to_string(),
         outcome: Outcome::Success,
@@ -773,4 +778,100 @@ async fn nist_au12_hostile_input_cannot_suppress_or_flood_records() {
         .await
         .unwrap();
     assert_eq!(stored, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires running PostgreSQL — set PF_E2E_ENABLED=1"]
+async fn nist_ia2_sign_in_works_with_the_application_role() {
+    // NIST 800-53 Rev 5: IA-2, IA-8, AU-2
+    // Evidence: a sign-in is stored, works once, and both it and an anonymous
+    // failure reach the audit trail with the grants the application has.
+    if !e2e_enabled() {
+        return;
+    }
+    let pool = live_pool().await;
+    let idp = common::Idp::start().await;
+    let config = Arc::new(idp.gateway_config());
+    let key = DecodingKey::from_ed_pem(config.jwt.public_key_pem.as_bytes()).unwrap();
+    let state = AppState::with_database(config, Some(Arc::new(key)), pool.clone(), pool.clone())
+        .expect("application state");
+    let app = build_router(state);
+
+    let (known, unknown): (i64, i64) = count_sign_ins(&pool).await;
+    let flow = common::start(&app).await;
+    // The seeded name, because other tests look for it.
+    let person = serde_json::json!({"edipi": "1234567890", "name": "DOE.JOHN.Q.1234567890"});
+    idp.vouch(&flow, person.clone()).await;
+    let (status, session) = common::finish(&app, &flow.cookie, &flow.state).await;
+    assert_eq!(status, StatusCode::OK, "{session}");
+
+    // The session works.
+    let request = Request::get("/api/v1/jobs")
+        .header(
+            "Authorization",
+            format!("Bearer {}", session["access_token"].as_str().unwrap()),
+        )
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // A replay does not.
+    idp.vouch(&flow, person).await;
+    let (status, _) = common::finish(&app, &flow.cookie, &flow.state).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(count_sign_ins(&pool).await, (known + 1, unknown + 1));
+
+    // Neither does an answer that comes too late.
+    let store = pf_api_gateway::login::PgLoginFlowStore::new(pool.clone());
+    let hash = pf_common::crypto::sha384(Uuid::new_v4().as_bytes());
+    sqlx::query(
+        "INSERT INTO login_flows (browser_hash, state, nonce, pkce_verifier, expires_at) \
+         VALUES ($1, 's', 'n', 'v', NOW() - INTERVAL '1 second')",
+    )
+    .bind(&hash)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(store.take(&hash, "s").await.unwrap().is_none());
+
+    // Other events still need an actor, whoever writes them.
+    let anonymous = sqlx::query(
+        "INSERT INTO audit_events (id, timestamp, actor_edipi, action, target, outcome, source_ip) \
+         VALUES (gen_random_uuid(), NOW(), NULL, 'AuthSuccess', 't', 'Success', '127.0.0.1')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap_err();
+    assert!(
+        anonymous.to_string().contains("audit_events_actor_known"),
+        "{anonymous}"
+    );
+
+    // The application may create accounts, but not twice.
+    let users = pf_user_provisioning::pg_repo::PgUserRepository::new(pool);
+    let user = users
+        .find_by_edipi(&Edipi::new("1234567890").unwrap())
+        .unwrap()
+        .unwrap();
+    let again = pf_user_provisioning::ProvisionedUser {
+        id: Uuid::new_v4(),
+        ..user
+    };
+    assert!(matches!(
+        users.create(&again),
+        Err(pf_user_provisioning::ProvisioningError::Conflict)
+    ));
+}
+
+/// Successful sign-ins and failed ones without a user.
+async fn count_sign_ins(pool: &sqlx::PgPool) -> (i64, i64) {
+    sqlx::query_as(
+        "SELECT COUNT(*) FILTER (WHERE action = 'AuthSuccess'), \
+                COUNT(*) FILTER (WHERE action = 'AuthFailure' AND actor_edipi IS NULL) \
+         FROM audit_events WHERE target = 'POST /enroll/callback/oidc'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
 }

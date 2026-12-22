@@ -103,6 +103,63 @@ apiGateway:
     RUST_LOG: info
   # -- Confirms that the gateway may serve plain HTTP when tls.enabled is false
   insecureHttp: false
+  # ---------------------------------------------------------------------------
+  # Sign-in through an OpenID Connect provider (NIST IA-2, IA-8). Disabled
+  # until issuerUrl is set.
+  #
+  # Register the gateway as a confidential web application: it redeems the code
+  # itself (in Entra ID, platform "Web", not "Single-page application"). The ID
+  # token must hold the EDIPI and the groups; UserInfo is not asked. The provider
+  # must require a CAC or another phishing-resistant factor for this client,
+  # because the gateway cannot tell how the user signed in. Entra ID applications
+  # with their own signing key (claims mapping) are not supported: sign-in fails
+  # with "no matching signing key".
+  # ---------------------------------------------------------------------------
+  login:
+    oidc:
+      # -- Issuer exactly as the provider states it, such as
+      # https://login.microsoftonline.us/<tenant>/v2.0
+      issuerUrl: ""
+      clientId: ""
+      # -- Page of the web application that the provider sends users back to,
+      # such as https://printforge.example.mil/login/callback
+      redirectUri: ""
+      # -- Existing secret with the client secret under the key
+      # "oidc-client-secret". Entra ID needs one. Leave it empty only if the
+      # provider registers the gateway without a secret.
+      clientSecret: ""
+      scopes: "openid profile"
+      # -- Claim of the ID token that holds the EDIPI. It must be one that users
+      # cannot edit at the provider. The same goes for the claim "site" or
+      # "site_id", which decides who administers the user.
+      edipiClaim: edipi
+      # -- Existing secret with the provider's CA under the key "ca.crt". Public
+      # roots are used when empty.
+      caSecret: ""
+      # -- Where the network policy lets the gateway reach the provider. Required
+      # with networkPolicy.enabled, because this pod holds the signing key. Use
+      # ["0.0.0.0/0"] only if the provider's addresses are not known.
+      egress:
+        cidrs: []
+        port: 443
+    # -- Existing secret with the Ed25519 private key that signs session tokens,
+    # under the key "jwt-private-key" (PKCS#8 PEM). It must belong to the public
+    # key in "<release>-jwt". Do not add it to that secret: other services can
+    # read that one.
+    signingKeySecret: ""
+    # -- Length of a session, 60 to 3600. Roles that change at the provider take
+    # effect at the next sign-in.
+    sessionTtlSecs: 3600
+    # -- Which of the provider's groups give which role. The provider decides:
+    # roles given in PrintForge are replaced at the next sign-in. Roles are User,
+    # SiteAdmin, FleetAdmin and Auditor. A SiteAdmin pattern ends in "*", which
+    # stands for the site; "SiteAdmin:<site>" goes with an exact group, such as
+    # the object ID that Entra ID sends. Users in none of the groups get User. When empty, the
+    # groups are PrintForge-User, PrintForge-SiteAdmin-*, PrintForge-FleetAdmin
+    # and PrintForge-Auditor.
+    roleMappings: []
+    #  - group_pattern: Print-Site-Admins-*
+    #    target_role: SiteAdmin
   # -- Rate limiting
   rateLimit:
     enabled: true

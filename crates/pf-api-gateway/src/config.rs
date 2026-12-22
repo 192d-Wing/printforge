@@ -6,9 +6,13 @@
 //! **NIST 800-53 Rev 5:** AC-17 — Remote Access, SC-8 — Transmission Confidentiality
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::Duration;
 
 use ipnet::IpNet;
+use pf_auth::config::OidcConfig;
 use pf_common::config::{DatabaseConfig, TlsConfig};
+use pf_user_provisioning::role_mapping::RoleMappingRule;
 use serde::{Deserialize, Serialize};
 
 /// JWT validation configuration.
@@ -34,6 +38,112 @@ impl Default for JwtValidationConfig {
     }
 }
 
+/// Sign-in through an identity provider.
+///
+/// **NIST 800-53 Rev 5:** IA-2, IA-8 — Identification and Authentication
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoginConfig {
+    /// The identity provider.
+    pub oidc: OidcConfig,
+    /// PEM file with the Ed25519 private key that signs session tokens. It must
+    /// belong to `jwt.public_key_pem`.
+    pub signing_key_path: PathBuf,
+    /// How long a session lasts.
+    pub session_ttl: Duration,
+    /// Which of the provider's groups give which role.
+    pub role_mappings: Vec<RoleMappingRule>,
+}
+
+/// Session length when none is configured.
+const DEFAULT_SESSION_TTL: Duration = Duration::from_hours(1);
+
+/// Longest session that can be configured: tokens cannot be withdrawn one by
+/// one.
+const MAX_SESSION_TTL: Duration = Duration::from_hours(1);
+
+impl LoginConfig {
+    /// Read the settings. Returns `None` when no identity provider is
+    /// configured. `var` looks up a variable by name.
+    fn from_vars(var: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, anyhow::Error> {
+        let Some(oidc) = OidcConfig::from_vars(&var).map_err(|e| anyhow::anyhow!("{e}"))? else {
+            return Ok(None);
+        };
+        let get = |name: &str| var(name).filter(|v| !v.trim().is_empty());
+
+        let session_ttl = match get("PF_AUTH_SESSION_TTL_SECS") {
+            Some(v) => Duration::from_secs(
+                v.parse()
+                    .map_err(|e| anyhow::anyhow!("invalid PF_AUTH_SESSION_TTL_SECS '{v}': {e}"))?,
+            ),
+            None => DEFAULT_SESSION_TTL,
+        };
+        if session_ttl < Duration::from_mins(1) || session_ttl > MAX_SESSION_TTL {
+            anyhow::bail!("PF_AUTH_SESSION_TTL_SECS must be between 60 and 3600");
+        }
+
+        Ok(Some(Self {
+            oidc,
+            signing_key_path: get("PF_GW_JWT_PRIVATE_KEY_FILE")
+                .ok_or_else(|| {
+                    anyhow::anyhow!("PF_GW_JWT_PRIVATE_KEY_FILE is required for OIDC sign-in")
+                })?
+                .into(),
+            session_ttl,
+            role_mappings: match get("PF_AUTH_ROLE_MAPPINGS") {
+                Some(v) => parse_role_mappings(&v)?,
+                None => default_role_mappings(),
+            },
+        }))
+    }
+}
+
+/// The group names used when no mapping is configured.
+fn default_role_mappings() -> Vec<RoleMappingRule> {
+    [
+        ("PrintForge-User", "User"),
+        ("PrintForge-SiteAdmin-*", "SiteAdmin"),
+        ("PrintForge-FleetAdmin", "FleetAdmin"),
+        ("PrintForge-Auditor", "Auditor"),
+    ]
+    .into_iter()
+    .map(|(group, role)| RoleMappingRule {
+        group_pattern: group.to_string(),
+        target_role: role.to_string(),
+    })
+    .collect()
+}
+
+/// Parses a JSON list of rules and refuses the ones that could never work or
+/// would match every group.
+fn parse_role_mappings(json: &str) -> Result<Vec<RoleMappingRule>, anyhow::Error> {
+    let rules: Vec<RoleMappingRule> = serde_json::from_str(json)
+        .map_err(|e| anyhow::anyhow!("invalid PF_AUTH_ROLE_MAPPINGS: {e}"))?;
+    for rule in &rules {
+        let pattern = rule.group_pattern.trim();
+        let wildcard = pattern.ends_with('*');
+        let usable = match rule.target_role.as_str() {
+            "User" | "FleetAdmin" | "Auditor" => !wildcard,
+            // The site is the part of the group name behind the prefix.
+            "SiteAdmin" => wildcard,
+            // Or it is named in the rule.
+            role => {
+                !wildcard
+                    && role
+                        .strip_prefix("SiteAdmin:")
+                        .is_some_and(|site| !site.trim().is_empty())
+            }
+        };
+        if !usable || matches!(pattern, "" | "*") {
+            anyhow::bail!(
+                "invalid PF_AUTH_ROLE_MAPPINGS: group '{}' cannot give role '{}'",
+                rule.group_pattern,
+                rule.target_role
+            );
+        }
+    }
+    Ok(rules)
+}
+
 /// Top-level configuration for the API gateway.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GatewayConfig {
@@ -51,6 +161,8 @@ pub struct GatewayConfig {
     ///
     /// **NIST 800-53 Rev 5:** IA-5 — Authenticator Management
     pub jwt: JwtValidationConfig,
+    /// Sign-in through an identity provider. `None` leaves it disabled.
+    pub login: Option<LoginConfig>,
     /// Rate-limiting configuration.
     pub rate_limit: RateLimitConfig,
     /// CORS configuration.
@@ -245,6 +357,7 @@ impl Default for GatewayConfig {
             tls: None,
             insecure_http: false,
             jwt: JwtValidationConfig::default(),
+            login: None,
             rate_limit: RateLimitConfig::default(),
             cors: CorsConfig::default(),
             max_body_size: 1_048_576,    // 1 MiB
@@ -332,6 +445,15 @@ impl GatewayConfig {
     /// | `PF_GW_MAX_CONNECTIONS` | `connections.max_connections` | `4096` |
     /// | `PF_GW_MAX_CONNECTIONS_PER_CLIENT` | `connections.max_connections_per_client` | `256` |
     ///
+    /// Sign-in stays disabled unless the variables of [`OidcConfig::from_vars`]
+    /// are set. It also uses:
+    ///
+    /// | Variable | Field | Example |
+    /// |---|---|---|
+    /// | `PF_GW_JWT_PRIVATE_KEY_FILE` | `login.signing_key_path` | `/etc/printforge/jwt-signing/jwt-private-key` |
+    /// | `PF_AUTH_SESSION_TTL_SECS` | `login.session_ttl` | `3600` |
+    /// | `PF_AUTH_ROLE_MAPPINGS` | `login.role_mappings` | `[{"group_pattern":"Print-Admins","target_role":"FleetAdmin"}]` |
+    ///
     /// The `PF_DB_*` variables are read by [`DatabaseConfig::from_env`].
     ///
     /// # Errors
@@ -373,6 +495,8 @@ impl GatewayConfig {
         if let Ok(v) = std::env::var("PF_GW_JWT_PUBLIC_KEY_PEM") {
             cfg.jwt.public_key_pem = v;
         }
+
+        cfg.login = LoginConfig::from_vars(|name| std::env::var(name).ok())?;
 
         if let Ok(v) = std::env::var("PF_GW_RATE_LIMIT_ENABLED") {
             cfg.rate_limit.enabled = v
@@ -571,5 +695,64 @@ mod tests {
         assert!(cfg.enabled);
         assert!(cfg.per_ip_rps > 0);
         assert!(cfg.per_ip_burst >= cfg.per_ip_rps);
+    }
+
+    fn login_from(extra: &[(&str, &str)]) -> Result<Option<LoginConfig>, anyhow::Error> {
+        let mut vars = vec![
+            ("PF_AUTH_OIDC_ISSUER_URL", "https://idp.example.mil"),
+            ("PF_AUTH_OIDC_CLIENT_ID", "printforge-api"),
+            ("PF_AUTH_OIDC_REDIRECT_URI", "https://pf.example.mil/cb"),
+            ("PF_GW_JWT_PRIVATE_KEY_FILE", "/keys/jwt-private-key"),
+        ];
+        vars.retain(|(name, _)| !extra.iter().any(|(n, _)| n == name));
+        vars.extend(extra);
+        LoginConfig::from_vars(|name| {
+            vars.iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| (*v).to_string())
+        })
+    }
+
+    #[test]
+    fn login_is_disabled_without_a_provider() {
+        assert!(LoginConfig::from_vars(|_| None).unwrap().is_none());
+        assert!(login_from(&[]).unwrap().is_some());
+        let uri = ("PF_AUTH_OIDC_REDIRECT_URI", "https://pf.example.mil/cb\n");
+        let login = login_from(&[uri]).unwrap().unwrap();
+        assert_eq!(login.oidc.redirect_uri, "https://pf.example.mil/cb");
+    }
+
+    #[test]
+    fn unusable_login_settings_are_an_error() {
+        for bad in [
+            ("PF_GW_JWT_PRIVATE_KEY_FILE", ""),
+            ("PF_AUTH_SESSION_TTL_SECS", "0"),
+            ("PF_AUTH_SESSION_TTL_SECS", "3601"),
+            ("PF_AUTH_ROLE_MAPPINGS", "not json"),
+        ] {
+            assert!(login_from(&[bad]).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn nist_ac6_role_mappings_that_match_too_much_are_refused() {
+        // NIST 800-53 Rev 5: AC-6 — Least Privilege
+        // Evidence: a typo cannot give a whole directory an admin role.
+        for (group, role) in [
+            ("*", "SiteAdmin"),
+            ("Print-*", "FleetAdmin"),
+            ("Print-Admins", "Fleetadmin"),
+            ("Print-Site", "SiteAdmin"),
+            ("Print-Site", "SiteAdmin:"),
+            ("Print-*", "SiteAdmin:LANGLEY"),
+            ("", "User"),
+        ] {
+            let json = format!(r#"[{{"group_pattern":"{group}","target_role":"{role}"}}]"#);
+            assert!(parse_role_mappings(&json).is_err(), "{group} -> {role}");
+        }
+        for (group, role) in [("Site-*", "SiteAdmin"), ("5f0c-id", "SiteAdmin:LANGLEY")] {
+            let json = format!(r#"[{{"group_pattern":"{group}","target_role":"{role}"}}]"#);
+            assert!(parse_role_mappings(&json).is_ok(), "{group} -> {role}");
+        }
     }
 }

@@ -30,7 +30,9 @@ pub trait Auditable {
 pub struct AuditEvent {
     pub id: Uuid,
     pub timestamp: DateTime<Utc>,
-    pub actor: Edipi,
+    /// The authenticated user. `None` only for a failed sign-in whose user is
+    /// not known; see [`EventKind::AuthFailure`].
+    pub actor: Option<Edipi>,
     pub action: EventKind,
     pub target: String,
     pub outcome: Outcome,

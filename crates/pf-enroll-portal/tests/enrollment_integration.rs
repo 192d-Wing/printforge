@@ -13,7 +13,7 @@ use pf_common::identity::Edipi;
 use pf_enroll_portal::banner::{
     BannerAcknowledgment, build_banner_presentation, validate_acknowledgment,
 };
-use pf_enroll_portal::callback::{OidcCallbackParams, SamlCallbackParams};
+use pf_enroll_portal::callback::SamlCallbackParams;
 use pf_enroll_portal::config::{
     BannerConfig, DriverHubConfig, Enclave, EnrollPortalConfig, OidcEnrollConfig, SamlEnrollConfig,
 };
@@ -25,7 +25,6 @@ use pf_enroll_portal::enrollment::{
     mark_redirected, start_enrollment,
 };
 use pf_enroll_portal::error::EnrollmentError;
-use pf_enroll_portal::idp_redirect::{RedirectResult, initiate_redirect};
 use pf_enroll_portal::profile::{
     ColorMode, DuplexMode, PreferenceUpdate, UserPreferences, UserProfile, apply_preference_update,
     build_profile, validate_preference_update,
@@ -428,114 +427,8 @@ fn integration_find_package_by_os_and_arch() {
 }
 
 // ===========================================================================
-// 4. IdP redirect tests
+// 4. IdP callback tests
 // ===========================================================================
-
-#[test]
-fn nist_ia2_oidc_state_prevents_csrf() {
-    // NIST 800-53 Rev 5: IA-2 — Identification and Authentication
-    // Evidence: The OIDC authorization URL includes a non-empty state
-    // parameter and PKCE code_challenge, preventing CSRF and authorization
-    // code interception.
-    let config = nipr_config();
-    let result = initiate_redirect(&config).unwrap();
-
-    match result {
-        RedirectResult::Oidc {
-            redirect_url,
-            flow_state,
-        } => {
-            // State is present and non-empty.
-            assert!(!flow_state.state.is_empty(), "state must be non-empty");
-
-            // Nonce is present.
-            assert!(!flow_state.nonce.is_empty(), "nonce must be non-empty");
-
-            // The redirect URL includes the state parameter.
-            let url_str = redirect_url.to_string();
-            assert!(
-                url_str.contains("state="),
-                "redirect URL must contain state parameter"
-            );
-        }
-        RedirectResult::Saml { .. } => panic!("expected OIDC redirect for NIPR"),
-    }
-}
-
-#[test]
-fn integration_oidc_auth_url_includes_required_params() {
-    // OIDC authorization URL must contain response_type, client_id,
-    // code_challenge, and redirect_uri.
-    let config = nipr_config();
-    let result = initiate_redirect(&config).unwrap();
-
-    if let RedirectResult::Oidc { redirect_url, .. } = result {
-        let url_str = redirect_url.to_string();
-        assert!(url_str.contains("response_type=code"));
-        assert!(url_str.contains("client_id=test-client-id"));
-        assert!(url_str.contains("code_challenge="));
-        assert!(url_str.contains("code_challenge_method="));
-    } else {
-        panic!("expected OIDC redirect");
-    }
-}
-
-#[test]
-fn integration_saml_authn_request_has_unique_id() {
-    // Each SAML AuthnRequest has a unique ID for InResponseTo validation.
-    let config = sipr_config();
-
-    let r1 = initiate_redirect(&config).unwrap();
-    let r2 = initiate_redirect(&config).unwrap();
-
-    let id1 = match r1 {
-        RedirectResult::Saml { authn_request, .. } => authn_request.id,
-        RedirectResult::Oidc { .. } => panic!("expected SAML redirect"),
-    };
-    let id2 = match r2 {
-        RedirectResult::Saml { authn_request, .. } => authn_request.id,
-        RedirectResult::Oidc { .. } => panic!("expected SAML redirect"),
-    };
-
-    assert_ne!(id1, id2, "each AuthnRequest must have a unique ID");
-    assert!(
-        id1.starts_with("_pf_"),
-        "AuthnRequest ID should start with _pf_"
-    );
-}
-
-#[test]
-fn integration_oidc_callback_validates_state() {
-    // OIDC callback rejects mismatched state (CSRF protection).
-    let config = nipr_config();
-    let result = initiate_redirect(&config).unwrap();
-
-    if let RedirectResult::Oidc { flow_state, .. } = result {
-        // Matching state proceeds (hits stub).
-        let matching_params = OidcCallbackParams {
-            code: "test-auth-code".to_string(),
-            state: flow_state.state.clone(),
-        };
-        let matching_result =
-            pf_enroll_portal::callback::process_oidc_callback(&matching_params, &flow_state);
-        // Should NOT be StateMismatch (it's AuthenticationFailed because exchange is unimplemented).
-        assert!(
-            !matches!(matching_result, Err(EnrollmentError::StateMismatch)),
-            "matching state must not produce StateMismatch"
-        );
-
-        // Mismatched state is rejected.
-        let bad_params = OidcCallbackParams {
-            code: "test-auth-code".to_string(),
-            state: "attacker-state".to_string(),
-        };
-        let bad_result =
-            pf_enroll_portal::callback::process_oidc_callback(&bad_params, &flow_state);
-        assert!(matches!(bad_result, Err(EnrollmentError::StateMismatch)));
-    } else {
-        panic!("expected OIDC redirect");
-    }
-}
 
 #[test]
 fn integration_saml_callback_rejects_empty_response() {

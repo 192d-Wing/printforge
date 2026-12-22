@@ -62,7 +62,7 @@ pub fn transition(
     let audit_event = AuditEvent {
         id: Uuid::now_v7(),
         timestamp: Utc::now(),
-        actor: actor.clone(),
+        actor: Some(actor.clone()),
         action: event_kind,
         target: job.id.as_uuid().to_string(),
         outcome,
@@ -128,7 +128,7 @@ impl Auditable for JobTransitionEvent {
         AuditEvent {
             id: Uuid::now_v7(),
             timestamp: Utc::now(),
-            actor: self.actor.clone(),
+            actor: Some(self.actor.clone()),
             action: transition_event_kind(self.to),
             target: self.job_id.as_uuid().to_string(),
             outcome: Outcome::Success,

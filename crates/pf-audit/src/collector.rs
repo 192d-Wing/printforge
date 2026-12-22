@@ -9,7 +9,7 @@
 //! `PrintForge`. It validates each event against AU-3 requirements before
 //! persisting.
 
-use pf_common::audit::AuditEvent;
+use pf_common::audit::{AuditEvent, EventKind};
 use serde_json::Value;
 use tracing::{error, info};
 
@@ -27,11 +27,17 @@ use crate::writer::AuditWriter;
 /// Returns `AuditError::Validation` if any required field is missing or invalid.
 pub fn validate_event(event: &AuditEvent) -> Result<(), AuditError> {
     // AU-3 requires: who, what, when, where, outcome
-    // "who" — actor EDIPI is a validated newtype, always present
+    // "who" — a validated EDIPI, unless a sign-in failed before the user was known
     // "what" — action (EventKind) is always present (enum)
     // "when" — timestamp is always present (DateTime<Utc>)
     // "where" — source_ip is always present (IpAddr)
     // "outcome" — always present (enum)
+
+    if event.actor.is_none() && event.action != EventKind::AuthFailure {
+        return Err(AuditError::Validation {
+            message: "only a failed sign-in may have no actor".to_string(),
+        });
+    }
 
     // Target must not be empty
     if event.target.trim().is_empty() {
@@ -219,7 +225,7 @@ mod tests {
         AuditEvent {
             id: Uuid::new_v4(),
             timestamp: Utc::now(),
-            actor: Edipi::new("1234567890").unwrap(),
+            actor: Some(Edipi::new("1234567890").unwrap()),
             action: EventKind::AuthSuccess,
             target: "login-portal".to_string(),
             outcome: Outcome::Success,

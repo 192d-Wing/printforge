@@ -26,11 +26,11 @@ pub mod routes;
 
 // Re-exports for convenience.
 pub use banner::{BannerAcknowledgment, BannerPresentation};
-pub use callback::{CallbackResult, OidcCallbackParams, SamlCallbackParams};
+pub use callback::{CallbackResult, SamlCallbackParams};
 pub use config::{Enclave, EnrollPortalConfig};
 pub use driver_hub::{Architecture, DriverDownloadLink, DriverPackage, OperatingSystem};
 pub use enrollment::{EnrollmentOutcome, EnrollmentPhase, EnrollmentSession};
 pub use error::EnrollmentError;
-pub use idp_redirect::RedirectResult;
+pub use idp_redirect::SamlRedirect;
 pub use profile::{ColorMode, DuplexMode, UserPreferences, UserProfile};
 pub use routes::{EnrollState, portal_routes};

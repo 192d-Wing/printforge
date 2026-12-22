@@ -3,23 +3,11 @@
 
 //! Axum route handlers for the self-service enrollment portal.
 //!
-//! This module exposes three public endpoints that do NOT require an
-//! authenticated `Identity`:
+//! - `GET /drivers` — returns the driver catalog with download links. It does
+//!   not require an authenticated `Identity`.
 //!
-//! - `GET /banner` — returns the `DoD` consent banner (AC-8).
-//! - `GET /drivers` — returns the driver catalog with download links.
-//! - `GET /idp/redirect` — returns the `IdP` authorization URL.
-//!
-//! The `IdP` callback endpoints (`POST /callback/oidc`, `POST /callback/saml`)
-//! and the authenticated profile endpoints (`GET /profile`,
-//! `PATCH /profile`) are intentionally NOT mounted here yet — they require
-//! `UserService` JIT provisioning and JWT signing wired into the portal
-//! state, which is scheduled for a follow-up slice. The existing logic in
-//! [`crate::callback`] and [`crate::profile`] is complete and unit-tested;
-//! only the HTTP wrappers are missing.
-//!
-//! **NIST 800-53 Rev 5:** AC-8 — System Use Notification, IA-8 — IA for
-//! Non-Organizational Users
+//! The banner and `OIDC` sign-in are served by the API gateway. The `SAML`
+//! callback and the profile endpoints are not mounted anywhere yet.
 
 use std::sync::Arc;
 
@@ -27,13 +15,10 @@ use axum::extract::{Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
-use url::Url;
 
-use crate::banner::{BannerPresentation, build_banner_presentation};
 use crate::config::EnrollPortalConfig;
 use crate::driver_hub::{DriverDownloadLink, DriverPackage, OperatingSystem, build_download_links};
 use crate::error::EnrollmentError;
-use crate::idp_redirect::{RedirectResult, initiate_redirect};
 
 /// Shared state for the enrollment portal router.
 #[derive(Clone)]
@@ -60,28 +45,7 @@ impl std::fmt::Debug for EnrollState {
 /// Mount under a public-route prefix (e.g. `/enroll`); none of these
 /// handlers require an authenticated `Identity`.
 pub fn portal_routes() -> Router<EnrollState> {
-    Router::new()
-        .route("/banner", get(get_banner))
-        .route("/drivers", get(get_drivers))
-        .route("/idp/redirect", get(get_idp_redirect))
-}
-
-/// `GET /banner` — Return the `DoD` consent banner for display before the
-/// `IdP` redirect.
-///
-/// Every call generates a fresh nonce; the client MUST round-trip that
-/// nonce through acknowledgment before the redirect endpoint will succeed.
-///
-/// **NIST 800-53 Rev 5:** AC-8 — System Use Notification
-///
-/// # Errors
-///
-/// Returns `EnrollmentError::Internal` if nonce generation fails.
-async fn get_banner(
-    State(state): State<EnrollState>,
-) -> Result<Json<BannerPresentation>, EnrollmentError> {
-    let presentation = build_banner_presentation(&state.config.banner)?;
-    Ok(Json(presentation))
+    Router::new().route("/drivers", get(get_drivers))
 }
 
 /// Query parameters for `GET /drivers`.
@@ -119,46 +83,6 @@ async fn get_drivers(
         .and_then(OperatingSystem::from_user_agent);
     let links = build_download_links(&state.config.driver_hub, &state.packages, detected_os)?;
     Ok(Json(DriversResponse { detected_os, links }))
-}
-
-/// Response body for `GET /idp/redirect`. Returned as `JSON` so the SPA can
-/// decide between a full navigation and an iframe; the handler intentionally
-/// does not issue a 302 itself.
-#[derive(Debug, Serialize)]
-pub struct IdpRedirectResponse {
-    /// The URL the client should navigate to (`OIDC` authorize or `SAML` SSO).
-    pub redirect_url: Url,
-    /// Protocol the `IdP` expects. Drives the callback endpoint the client
-    /// should eventually POST to.
-    pub protocol: &'static str,
-}
-
-/// `GET /idp/redirect` — Construct the enclave-appropriate authorization
-/// URL. `NIPR` returns an `OIDC` authorize URL (`PKCE`); `SIPR` returns a
-/// `SAML` `AuthnRequest` URL.
-///
-/// Flow state required for callback validation (`PKCE` verifier,
-/// `AuthnRequest` id) is NOT persisted here yet — the SPA must keep it
-/// client-side, or a server-side session store lands in a follow-up slice.
-///
-/// **NIST 800-53 Rev 5:** IA-8 — IA for Non-Organizational Users
-///
-/// # Errors
-///
-/// Returns `EnrollmentError::EnclaveConfigInvalid` when the enclave's
-/// `IdP` configuration is missing.
-async fn get_idp_redirect(
-    State(state): State<EnrollState>,
-) -> Result<Json<IdpRedirectResponse>, EnrollmentError> {
-    let result = initiate_redirect(&state.config)?;
-    let (redirect_url, protocol) = match result {
-        RedirectResult::Oidc { redirect_url, .. } => (redirect_url, "oidc"),
-        RedirectResult::Saml { redirect_url, .. } => (redirect_url, "saml"),
-    };
-    Ok(Json(IdpRedirectResponse {
-        redirect_url,
-        protocol,
-    }))
 }
 
 // ── IntoResponse for EnrollmentError ─────────────────────────────────

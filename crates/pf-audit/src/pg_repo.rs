@@ -64,7 +64,7 @@ impl AuditRepository for PgAuditRepository {
         )
         .bind(event.id)
         .bind(event.timestamp)
-        .bind(event.actor.as_str())
+        .bind(event.actor.as_ref().map(Edipi::as_str))
         .bind(&action_str)
         .bind(&event.target)
         .bind(&outcome_str)
@@ -188,7 +188,7 @@ impl AuditRepository for PgAuditRepository {
 struct AuditEventRow {
     id: uuid::Uuid,
     timestamp: chrono::DateTime<chrono::Utc>,
-    actor_edipi: String,
+    actor_edipi: Option<String>,
     action: String,
     target: String,
     outcome: String,
@@ -199,9 +199,14 @@ struct AuditEventRow {
 
 impl AuditEventRow {
     fn try_into_audit_event(self) -> Result<AuditEvent, AuditError> {
-        let actor = Edipi::new(&self.actor_edipi).map_err(|e| AuditError::Validation {
-            message: format!("invalid EDIPI in audit record: {e}"),
-        })?;
+        let actor = self
+            .actor_edipi
+            .as_deref()
+            .map(Edipi::new)
+            .transpose()
+            .map_err(|e| AuditError::Validation {
+                message: format!("invalid EDIPI in audit record: {e}"),
+            })?;
 
         let action: EventKind = serde_json::from_value(serde_json::Value::String(
             self.action.clone(),

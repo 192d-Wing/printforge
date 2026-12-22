@@ -13,6 +13,8 @@
 use pf_common::identity::{Role, SiteId};
 use serde::{Deserialize, Serialize};
 
+use crate::config::ProvisioningConfig;
+
 /// A single rule mapping an `IdP` group pattern to a `PrintForge` role.
 ///
 /// Patterns support a trailing `*` wildcard. When the wildcard matches,
@@ -21,7 +23,7 @@ use serde::{Deserialize, Serialize};
 pub struct RoleMappingRule {
     /// The `IdP` group pattern (e.g., `"PrintForge-SiteAdmin-*"`).
     pub group_pattern: String,
-    /// The `PrintForge` role to assign (e.g., `"SiteAdmin"`, `"FleetAdmin"`, `"Auditor"`, `"User"`).
+    /// The `PrintForge` role to assign (e.g., `"SiteAdmin"`, `"SiteAdmin:LANGLEY"`, `"FleetAdmin"`, `"Auditor"`, `"User"`).
     pub target_role: String,
 }
 
@@ -93,6 +95,25 @@ pub fn evaluate_role_mappings(
     }
 }
 
+/// The roles that the user's groups give, or the configured default when none
+/// of them does. Always in the same order, whatever the order of the groups.
+///
+/// **NIST 800-53 Rev 5:** AC-2 — Account Management, AC-6 — Least Privilege
+#[must_use]
+pub fn roles_for(config: &ProvisioningConfig, groups: &[String]) -> Vec<Role> {
+    let mut roles =
+        evaluate_role_mappings(&config.role_mappings, groups, config.max_groups_per_user).roles;
+    if !roles.is_empty() {
+        roles.sort_by_cached_key(|role| format!("{role:?}"));
+        return roles;
+    }
+    match config.default_role.as_str() {
+        "Auditor" => vec![Role::Auditor],
+        // Default to User for "User" and any unrecognized role string.
+        _ => vec![Role::User],
+    }
+}
+
 /// Parse a target role string into a `PrintForge` [`Role`].
 ///
 /// For `SiteAdmin`, the site identifier must be provided separately
@@ -103,8 +124,14 @@ fn parse_role(target_role: &str, site_id: Option<&str>) -> Option<Role> {
         "FleetAdmin" => Some(Role::FleetAdmin),
         "Auditor" => Some(Role::Auditor),
         "SiteAdmin" => {
-            let site = site_id.unwrap_or("unknown");
+            // No role without a site: it could match records that have none.
+            let site = site_id.map(str::trim).filter(|s| !s.is_empty())?;
             Some(Role::SiteAdmin(SiteId(site.to_string())))
+        }
+        // The site can also be part of the rule, for providers whose groups are
+        // named by an ID.
+        _ if target_role.starts_with("SiteAdmin:") => {
+            parse_role("SiteAdmin", target_role.strip_prefix("SiteAdmin:"))
         }
         _ => {
             tracing::warn!(target_role, "unknown target role in mapping rule");
@@ -178,6 +205,29 @@ mod tests {
         assert_eq!(
             result.roles[0],
             Role::SiteAdmin(SiteId("Maxwell".to_string()))
+        );
+    }
+
+    #[test]
+    fn nist_ac3_site_admin_needs_a_site() {
+        // NIST 800-53 Rev 5: AC-3 — Access Enforcement
+        // Evidence: a group without a site name gives no site role.
+        for group in ["PrintForge-SiteAdmin-", "PrintForge-SiteAdmin- "] {
+            let result = evaluate_role_mappings(&test_rules(), &[group.to_string()], 100);
+            assert!(result.roles.is_empty(), "{group:?}");
+        }
+    }
+
+    #[test]
+    fn a_rule_can_name_the_site() {
+        let rules = [RoleMappingRule {
+            group_pattern: "5f0c9f0e-group-id".to_string(),
+            target_role: "SiteAdmin:LANGLEY".to_string(),
+        }];
+        let result = evaluate_role_mappings(&rules, &["5f0c9f0e-group-id".to_string()], 100);
+        assert_eq!(
+            result.roles,
+            vec![Role::SiteAdmin(SiteId("LANGLEY".to_string()))]
         );
     }
 
