@@ -87,6 +87,22 @@ jobs:
       - name: Cargo audit
         run: cargo audit
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      # Strict for what users receive. The build tools only block on serious
+      # findings.
+      - name: Web application
+        working-directory: web/admin
+        run: |
+          npm ci
+          npm audit --omit=dev --audit-level=low
+          npm audit --audit-level=high
+          npm run typecheck
+          npm test
+          npm run build
+
   # ─── Build and push container images ───────────────────────────────────────
   build-images:
     name: Build Images
@@ -169,6 +185,14 @@ jobs:
 
       - name: Generate SBOM
         run: cargo cyclonedx --all --format json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Generate SBOM of the web application
+        working-directory: web/admin
+        run: npm sbom --sbom-format cyclonedx --package-lock-only > pf-admin-web.cdx.json
 
       - name: Collect SBOM artifacts
         run: |

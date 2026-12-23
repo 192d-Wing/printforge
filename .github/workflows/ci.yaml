@@ -123,6 +123,12 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      # Strict for what users receive. The build tools only block on serious
+      # findings.
+      - name: Audit npm packages
+        run: |
+          npm audit --omit=dev --audit-level=low
+          npm audit --audit-level=high
 
   # ─── Cargo deny ──────────────────────────────────────────────────────────
   deny:
@@ -243,6 +249,12 @@ jobs:
         run: cargo install cargo-cyclonedx
       - name: Generate SBOM
         run: cargo cyclonedx --all --format json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Generate SBOM of the web application
+        working-directory: web/admin
+        run: npm sbom --sbom-format cyclonedx --package-lock-only > pf-admin-web.cdx.json
       - uses: actions/upload-artifact@v4
         with:
           name: sbom
