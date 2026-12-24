@@ -34,6 +34,11 @@ button then asks the gateway for the provider's sign-out page
 (`GET /enroll/logout`) and goes there. A session that expires or is refused does
 not do this.
 
+The same tab also tells the gateway who signed out
+(`POST /api/v1/session/sign-out`), which writes the audit event `SignedOut`. The
+page does not wait for it or try again, so a sign-out while the gateway cannot
+be reached is not recorded.
+
 - The user may have to confirm. Keycloak asks "Do you want to log out?", and its
   session stays open until the user agrees. Until then, the next sign-in in that
   browser needs no password.

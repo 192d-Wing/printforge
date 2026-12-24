@@ -13,7 +13,7 @@ mod keys;
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -28,7 +28,7 @@ use pf_api_gateway::middleware::audit::AuditSink;
 use pf_api_gateway::router::build_router;
 use pf_api_gateway::server::AppState;
 use pf_audit::AuditError;
-use pf_common::audit::AuditEvent;
+use pf_common::audit::{AuditEvent, EventKind, Outcome};
 use pf_common::identity::{Edipi, Role};
 use pf_common::job::CostCenter;
 use pf_user_provisioning::user::{ProvisioningSource, UserPreferences};
@@ -548,4 +548,98 @@ async fn nist_au5_change_is_refused_when_it_cannot_be_audited() {
     // Reading is still possible.
     let status = status_of(&state, &token, "GET", "/api/v1/users", "").await;
     assert_eq!(status, StatusCode::OK);
+}
+
+/// Audit store that keeps events in memory.
+#[derive(Default)]
+struct RecordingSink(Mutex<Vec<AuditEvent>>);
+
+impl AuditSink for RecordingSink {
+    fn record(&self, event: AuditEvent) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        self.0.lock().unwrap().push(event);
+        Box::pin(async {})
+    }
+
+    fn record_required(
+        &self,
+        event: AuditEvent,
+    ) -> Pin<Box<dyn Future<Output = Result<(), AuditError>> + Send + '_>> {
+        self.0.lock().unwrap().push(event);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+const SIGN_OUT: &str = "/api/v1/session/sign-out";
+
+/// A service that knows only 1234567890, with this status.
+fn one_user(status: UserStatus) -> Arc<dyn UserService> {
+    let repo = InMemoryUserRepository::new();
+    let mut user = make_test_user("1234567890", "Test Person", "Test Unit");
+    user.status = status;
+    repo.create(&user).unwrap();
+    Arc::new(DefaultUserService::new(Box::new(repo)))
+}
+
+#[tokio::test]
+async fn nist_au2_a_sign_out_leaves_one_event_that_names_the_user() {
+    // NIST 800-53 Rev 5: AU-2, AU-3, AC-12
+    // Evidence: one successful event with the user, also when the account was
+    // suspended meanwhile, does not exist or cannot be checked.
+    let cases = [
+        (Some(one_user(UserStatus::Active)), "1234567890"),
+        (Some(one_user(UserStatus::Suspended)), "1234567890"),
+        (Some(one_user(UserStatus::Active)), "0000000000"),
+        (None, "1234567890"),
+    ];
+    for (i, (users, edipi)) in cases.into_iter().enumerate() {
+        let (enc, dec) = keys::generate_test_keys();
+        let sink = Arc::new(RecordingSink::default());
+        let mut state = wired_test_state_with_key(users, dec);
+        state.audit_sink = Some(sink.clone());
+        let token = issue_test_token(&enc, edipi, &["User"], 3600);
+
+        let status = status_of(&state, &token, "POST", SIGN_OUT, "").await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "case {i}");
+        let events = sink.0.lock().unwrap();
+        assert_eq!(events.len(), 1, "case {i}");
+        assert_eq!(events[0].action, EventKind::SignedOut);
+        assert_eq!(events[0].actor.as_ref().map(Edipi::as_str), Some(edipi));
+        assert_eq!(events[0].outcome, Outcome::Success);
+        assert_eq!(events[0].target, format!("POST {SIGN_OUT}"));
+    }
+}
+
+#[tokio::test]
+async fn nist_au2_nobody_can_record_a_sign_out_for_somebody_else() {
+    // NIST 800-53 Rev 5: AU-2, IA-2
+    // Evidence: without a valid token there is no event, and reading the
+    // address is not a sign-out.
+    let (enc, dec) = keys::generate_test_keys();
+    let (other_key, _) = keys::generate_test_keys();
+    let sink = Arc::new(RecordingSink::default());
+    let mut state = wired_test_state_with_key(Some(one_user(UserStatus::Active)), dec);
+    state.audit_sink = Some(sink.clone());
+
+    let forged = issue_test_token(&other_key, "1234567890", &["User"], 3600);
+    let expired = issue_test_token(&enc, "1234567890", &["User"], -3600);
+    for token in [forged.as_str(), expired.as_str(), "", "not.a.token"] {
+        let status = status_of(&state, token, "POST", SIGN_OUT, "").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let valid = issue_test_token(&enc, "1234567890", &["User"], 3600);
+    let status = status_of(&state, &valid, "GET", SIGN_OUT, "").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert!(sink.0.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn nist_ac12_a_sign_out_is_not_refused_when_the_audit_store_is_down() {
+    // NIST 800-53 Rev 5: AC-12 — Session Termination
+    // Evidence: unlike a change, a sign-out does not depend on its record.
+    let (enc, dec) = keys::generate_test_keys();
+    let mut state = wired_test_state_with_key(Some(one_user(UserStatus::Active)), dec);
+    state.audit_sink = Some(Arc::new(FailingSink));
+    let token = issue_test_token(&enc, "1234567890", &["User"], 3600);
+    let status = status_of(&state, &token, "POST", SIGN_OUT, "").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
 }
