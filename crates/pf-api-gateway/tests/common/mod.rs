@@ -29,6 +29,11 @@ pub struct Idp {
 
 impl Idp {
     pub async fn start() -> Self {
+        Self::start_with(json!({})).await
+    }
+
+    /// A provider whose discovery document has these entries too.
+    pub async fn start_with(more: Value) -> Self {
         let pair = EcdsaKeyPair::generate(&ECDSA_P384_SHA384_FIXED_SIGNING).unwrap();
         let point = pair.public_key().as_ref();
         let der = pair.to_pkcs8v1().unwrap();
@@ -37,16 +42,17 @@ impl Idp {
             key: EncodingKey::from_ec_pem(pem("PRIVATE KEY", der.as_ref()).as_bytes()).unwrap(),
         };
         let uri = idp.server.uri();
-        idp.get(
-            "/.well-known/openid-configuration",
-            json!({
-                "issuer": uri,
-                "authorization_endpoint": format!("{uri}/authorize"),
-                "token_endpoint": format!("{uri}/token"),
-                "jwks_uri": format!("{uri}/keys"),
-            }),
-        )
-        .await;
+        let mut metadata = json!({
+            "issuer": uri,
+            "authorization_endpoint": format!("{uri}/authorize"),
+            "token_endpoint": format!("{uri}/token"),
+            "jwks_uri": format!("{uri}/keys"),
+        });
+        metadata
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        idp.get("/.well-known/openid-configuration", metadata).await;
         idp.get(
             "/keys",
             json!({"keys": [{
@@ -110,6 +116,7 @@ impl Idp {
                     client_id: "printforge-api".to_string(),
                     client_secret: None,
                     redirect_uri: "https://pf.example.mil/login/callback".to_string(),
+                    post_logout_redirect_uri: Some("https://pf.example.mil/login".to_string()),
                     scopes: vec!["openid".to_string()],
                     edipi_claim: "edipi".to_string(),
                     ca_file: None,

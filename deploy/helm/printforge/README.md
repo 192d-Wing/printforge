@@ -42,6 +42,18 @@ are not finished.
    redirect URI and fill in `apiGateway.login.oidc`. The provider has to put the
    EDIPI in a claim that users cannot edit.
 
+   "Sign out" also sends users to the provider to sign out there. To bring them
+   back afterwards, register `https://<address>/login` as well, and only then set
+   `apiGateway.login.oidc.postLogoutRedirectUri` to it. Keycloak has the field
+   "Valid post logout redirect URIs" for it; in Entra ID, add it as another
+   redirect URI under the platform "Web". Keycloak refuses the sign-out over an
+   address that is not registered, and the user stays signed in there.
+
+   Signing out at the provider has limits that matter on shared computers.
+   Keycloak asks "Do you want to log out?", and its session stays open until the
+   user confirms. On a computer joined to Entra ID, Entra ID may sign the user in
+   again without asking for credentials.
+
 ## Ingress
 
 Send every path of one host to the gateway. The web application and the API must

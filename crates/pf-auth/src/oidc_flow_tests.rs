@@ -169,6 +169,7 @@ impl Idp {
             client_id: CLIENT.to_string(),
             client_secret: None,
             redirect_uri: "https://printforge.example.mil/login/callback".to_string(),
+            post_logout_redirect_uri: None,
             scopes: vec!["openid".to_string()],
             edipi_claim: "edipi".to_string(),
             ca_file: None,
@@ -583,6 +584,18 @@ async fn nist_sc8_insecure_settings_are_refused() {
             ..idp.config()
         },
         OidcConfig {
+            post_logout_redirect_uri: Some("http://printforge.example.mil/login".to_string()),
+            ..idp.config()
+        },
+        OidcConfig {
+            post_logout_redirect_uri: Some("https://printforge.example.mil/login#x".to_string()),
+            ..idp.config()
+        },
+        OidcConfig {
+            post_logout_redirect_uri: Some("/login".to_string()),
+            ..idp.config()
+        },
+        OidcConfig {
             scopes: vec!["profile".to_string()],
             ..idp.config()
         },
@@ -595,6 +608,90 @@ async fn nist_sc8_insecure_settings_are_refused() {
             OidcClient::new(config),
             Err(AuthError::Configuration(_))
         ));
+    }
+}
+
+#[tokio::test]
+async fn nist_ac12_sign_out_url_names_the_client_and_nobody_else() {
+    // NIST 800-53 Rev 5: AC-12 — Session Termination
+    // Evidence: the browser is sent to the provider's sign-out page, and the
+    // address holds the client and the configured return address only.
+    let idp = Idp::start().await;
+    let endpoint = format!("{}/logout", idp.server.uri());
+    idp.publish(
+        json!({ "end_session_endpoint": endpoint }),
+        std::slice::from_ref(&idp.signer.jwk),
+    )
+    .await;
+
+    let url = idp.client().end_session_url().await.unwrap().unwrap();
+    assert_eq!(url.as_str(), format!("{endpoint}?client_id={CLIENT}"));
+
+    let client = OidcClient::new(OidcConfig {
+        post_logout_redirect_uri: Some("https://printforge.example.mil/login".to_string()),
+        ..idp.config()
+    })
+    .unwrap();
+    let url = client.end_session_url().await.unwrap().unwrap();
+    assert_eq!(
+        url.as_str(),
+        format!(
+            "{endpoint}?client_id={CLIENT}\
+             &post_logout_redirect_uri=https%3A%2F%2Fprintforge.example.mil%2Flogin"
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_sign_out_address_keeps_its_own_query() {
+    let idp = Idp::start().await;
+    let endpoint = format!("{}/logout?policy=a%26b", idp.server.uri());
+    idp.publish(
+        json!({ "end_session_endpoint": endpoint }),
+        std::slice::from_ref(&idp.signer.jwk),
+    )
+    .await;
+    let url = idp.client().end_session_url().await.unwrap().unwrap();
+    assert_eq!(url.as_str(), format!("{endpoint}&client_id={CLIENT}"));
+}
+
+#[tokio::test]
+async fn providers_need_not_offer_a_sign_out() {
+    let idp = Idp::start().await;
+    assert!(idp.client().end_session_url().await.unwrap().is_none());
+    idp.publish(
+        json!({ "end_session_endpoint": null }),
+        std::slice::from_ref(&idp.signer.jwk),
+    )
+    .await;
+    assert!(idp.client().end_session_url().await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn nist_sc8_insecure_sign_out_addresses_are_refused() {
+    // NIST 800-53 Rev 5: SC-8 — Transmission Confidentiality
+    // Evidence: the browser is not sent to such an address, and the sign-in
+    // does not depend on it.
+    let idp = Idp::start().await;
+    for endpoint in [
+        json!("http://idp.example.mil/logout"),
+        json!("javascript:alert(1)"),
+        json!("/logout"),
+        json!(""),
+        json!(5),
+    ] {
+        idp.publish(
+            json!({ "end_session_endpoint": endpoint }),
+            std::slice::from_ref(&idp.signer.jwk),
+        )
+        .await;
+        let client = idp.client();
+        let result = client.end_session_url().await;
+        assert!(
+            matches!(result, Err(OidcError::Unavailable(_))),
+            "{endpoint}: {result:?}"
+        );
+        assert!(client.begin().await.is_ok(), "{endpoint}");
     }
 }
 
@@ -635,6 +732,7 @@ async fn tls_idp(
     let body = json!({
         "issuer": issuer, "authorization_endpoint": format!("{issuer}/a"),
         "token_endpoint": format!("{issuer}/t"), "jwks_uri": format!("{issuer}/k"), "keys": [],
+        "end_session_endpoint": "http://localhost:1/logout",
     })
     .to_string();
     tokio::spawn(async move {
@@ -690,4 +788,31 @@ async fn nist_sc8_the_provider_is_authenticated_with_tls_1_3() {
         let (issuer, ca) = tls_idp("localhost", version, suite).await;
         assert!(begin(issuer, Some(ca)).await.is_err(), "{suite:?}");
     }
+}
+
+#[tokio::test]
+async fn nist_sc8_a_provider_with_https_cannot_sign_out_over_http() {
+    // NIST 800-53 Rev 5: SC-8 — Transmission Confidentiality
+    // Evidence: plain HTTP on this host is only for a provider on this host. The
+    // other tests use such a provider and cannot show that.
+    use super::aws_lc_rs::cipher_suite::TLS13_AES_256_GCM_SHA384;
+
+    let (issuer, ca) = tls_idp(
+        "localhost",
+        &rustls::version::TLS13,
+        TLS13_AES_256_GCM_SHA384,
+    )
+    .await;
+    let client = OidcClient::new(OidcConfig {
+        issuer,
+        ca_file: Some(ca),
+        ..Idp::start().await.config()
+    })
+    .unwrap();
+    client.begin().await.unwrap();
+    let result = client.end_session_url().await;
+    assert!(
+        matches!(&result, Err(OidcError::Unavailable(why)) if why.contains("without https")),
+        "{result:?}"
+    );
 }

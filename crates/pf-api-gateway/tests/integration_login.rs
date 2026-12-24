@@ -4,7 +4,7 @@
 //! Sign-in through the gateway's router, with a mock identity provider and
 //! in-memory stores.
 //!
-//! **NIST 800-53 Rev 5:** IA-2, IA-8, AC-2, AC-8, AU-2
+//! **NIST 800-53 Rev 5:** IA-2, IA-8, AC-2, AC-8, AC-12, AU-2
 
 mod common;
 
@@ -17,6 +17,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use common::{Idp, finish, start};
+use pf_api_gateway::config::GatewayConfig;
 use pf_api_gateway::login::{LoginFlowStore, LoginService, StoredFlow};
 use pf_api_gateway::middleware::audit::AuditSink;
 use pf_api_gateway::router::build_router;
@@ -94,21 +95,10 @@ struct Setup {
     audit: Arc<Audit>,
 }
 
-async fn setup() -> Setup {
-    let idp = Idp::start().await;
-    let users = Arc::new(InMemoryUserRepository::new());
-    let audit = Arc::new(Audit::default());
-    let config = idp.gateway_config();
-    let login = LoginService::from_config(
-        &config,
-        Arc::new(Flows::default()),
-        users.clone(),
-        audit.clone(),
-    )
-    .unwrap()
-    .unwrap();
+/// A gateway without sign-in and without services.
+fn app_state(config: GatewayConfig) -> AppState {
     let key = pf_auth::jwt::verifying_key(config.jwt.public_key_pem.as_bytes()).unwrap();
-    let app = build_router(AppState {
+    AppState {
         config: Arc::new(config),
         jwt_decoding_key: Some(Arc::new(key)),
         user_service: None,
@@ -119,10 +109,37 @@ async fn setup() -> Setup {
         alert_service: None,
         report_service: None,
         enroll: None,
-        login: Some(Arc::new(login)),
+        login: None,
         web: None,
         db: None,
+        audit_sink: None,
+    }
+}
+
+async fn setup() -> Setup {
+    setup_with(Idp::start().await)
+}
+
+fn setup_with(idp: Idp) -> Setup {
+    let config = idp.gateway_config();
+    setup_from(idp, config)
+}
+
+fn setup_from(idp: Idp, config: GatewayConfig) -> Setup {
+    let users = Arc::new(InMemoryUserRepository::new());
+    let audit = Arc::new(Audit::default());
+    let login = LoginService::from_config(
+        &config,
+        Arc::new(Flows::default()),
+        users.clone(),
+        audit.clone(),
+    )
+    .unwrap()
+    .unwrap();
+    let app = build_router(AppState {
+        login: Some(Arc::new(login)),
         audit_sink: Some(audit.clone()),
+        ..app_state(config)
     });
     Setup {
         idp,
@@ -398,6 +415,139 @@ async fn nist_ac8_the_banner_must_be_accepted() {
         assert!(response.status().is_client_error(), "{body:?}");
         assert!(!response.headers().contains_key("set-cookie"));
     }
+}
+
+const SIGN_OUT_PAGE: &str = "https://idp.example.mil/logout";
+
+/// What the gateway must answer when the provider's page is `SIGN_OUT_PAGE`.
+fn sign_out_answer() -> serde_json::Value {
+    json!({
+        "redirect_url": format!(
+            "{SIGN_OUT_PAGE}?client_id=printforge-api\
+             &post_logout_redirect_uri=https%3A%2F%2Fpf.example.mil%2Flogin"
+        )
+    })
+}
+
+async fn sign_out(app: &Router, request: Request<Body>) -> (StatusCode, serde_json::Value) {
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    (response.status(), common::body(response).await)
+}
+
+#[tokio::test]
+async fn nist_ac12_the_gateway_names_the_providers_sign_out_page() {
+    // NIST 800-53 Rev 5: AC-12 — Session Termination
+    // Evidence: a user without a session gets the address, and it holds nothing
+    // about them.
+    let idp = Idp::start_with(json!({ "end_session_endpoint": SIGN_OUT_PAGE })).await;
+    let s = setup_with(idp);
+    let request = Request::get("/enroll/logout").body(Body::empty()).unwrap();
+    let answer = sign_out(&s.app, request).await;
+    assert_eq!(answer, (StatusCode::OK, sign_out_answer()));
+
+    // Only a read: a form or script cannot make it do anything.
+    let request = Request::post("/enroll/logout").body(Body::empty()).unwrap();
+    let response = s.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn nist_si10_the_return_address_is_never_taken_from_the_request() {
+    // NIST 800-53 Rev 5: SI-10 — Information Input Validation
+    // Evidence: no open redirect. Nothing in the request changes the answer.
+    let idp = Idp::start_with(json!({ "end_session_endpoint": SIGN_OUT_PAGE })).await;
+    let s = setup_with(idp);
+    let request =
+        Request::get("/enroll/logout?post_logout_redirect_uri=https://evil.example&client_id=evil")
+            .header("Host", "evil.example")
+            .header("X-Forwarded-Host", "evil.example")
+            .header("Origin", "https://evil.example")
+            .header("Referer", "https://evil.example/")
+            .body(Body::empty())
+            .unwrap();
+    let answer = sign_out(&s.app, request).await;
+    assert_eq!(answer, (StatusCode::OK, sign_out_answer()));
+}
+
+#[tokio::test]
+async fn a_provider_without_sign_out_is_told_apart_from_one_that_fails() {
+    // The page tells the user what is still open, so it must know which it is.
+    let request = || Request::get("/enroll/logout").body(Body::empty()).unwrap();
+    let s = setup().await;
+    let answer = sign_out(&s.app, request()).await;
+    assert_eq!(answer, (StatusCode::OK, json!({ "redirect_url": null })));
+
+    let broken = [
+        json!({ "end_session_endpoint": "http://idp.example.mil/logout" }),
+        json!({ "jwks_uri": "http://idp.example.mil/keys" }),
+    ];
+    for changes in broken {
+        let s = setup_with(Idp::start_with(changes).await);
+        let (status, body) = sign_out(&s.app, request()).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(body["request_id"].is_string());
+        assert!(!body.to_string().contains("idp.example.mil"), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn nist_ac12_a_provider_that_is_down_is_reported() {
+    // NIST 800-53 Rev 5: AC-12 — Session Termination
+    // Evidence: the page learns that the sign-out did not start, and never gets
+    // an address that the gateway could not check.
+    let idp = Idp::start_with(json!({ "end_session_endpoint": SIGN_OUT_PAGE })).await;
+    // Nothing listens there once the listener is gone.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut config = idp.gateway_config();
+    config.login.as_mut().unwrap().oidc.issuer = format!("http://{closed}");
+    let s = setup_from(idp, config);
+    // The second answer comes from the remembered failure.
+    for _ in 0..2 {
+        let request = Request::get("/enroll/logout").body(Body::empty()).unwrap();
+        let (status, body) = sign_out(&s.app, request).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(body.get("redirect_url").is_none(), "{body}");
+        assert!(!body.to_string().contains("127.0.0.1"), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn nist_ac12_signing_out_needs_no_valid_session() {
+    // NIST 800-53 Rev 5: AC-12 — Session Termination
+    // Evidence: a token that is refused elsewhere neither blocks the sign-out
+    // nor shows up in the answer.
+    let idp = Idp::start_with(json!({ "end_session_endpoint": SIGN_OUT_PAGE })).await;
+    let s = setup_with(idp);
+    let authorization = "Bearer not.a.token";
+    let refused = Request::get("/api/v1/admin/users")
+        .header("Authorization", authorization)
+        .body(Body::empty())
+        .unwrap();
+    let response = s.app.clone().oneshot(refused).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let request = Request::get("/enroll/logout")
+        .header("Authorization", authorization)
+        .header("Cookie", "pf_login=forged")
+        .body(Body::empty())
+        .unwrap();
+    let response = s.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!response.headers().contains_key("set-cookie"));
+    assert_eq!(common::body(response).await, sign_out_answer());
+}
+
+#[tokio::test]
+async fn there_is_no_sign_out_page_without_a_provider() {
+    let idp = Idp::start().await;
+    let app = build_router(app_state(idp.gateway_config()));
+    let request = Request::get("/enroll/logout").body(Body::empty()).unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

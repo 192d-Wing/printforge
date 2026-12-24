@@ -134,6 +134,11 @@ apiGateway:
       # -- Page of the web application that the provider sends users back to,
       # such as https://printforge.example.mil/login/callback
       redirectUri: ""
+      # -- Page that the provider sends users back to after they sign out, such
+      # as https://printforge.example.mil/login. Register it at the provider
+      # first: Keycloak refuses the sign-out over an address it does not know.
+      # When empty, users end on the provider's own page.
+      postLogoutRedirectUri: ""
       # -- Existing secret with the client secret under the key
       # "oidc-client-secret". Entra ID needs one. Leave it empty only if the
       # provider registers the gateway without a secret.

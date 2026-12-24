@@ -24,15 +24,49 @@ to the gateway and gets a session token of at most one hour.
 
 - The token is kept in `sessionStorage`, separately for each tab. A browser that
   restores closed tabs can bring it back until it expires.
-- Signing out ends the session in every tab of the browser. It does not sign the user out at
-  the identity provider, and the gateway accepts a copied token until it
-  expires.
 - The gateway needs a provider (`PF_AUTH_OIDC_*`), and its redirect URI must be
   `<this app>/login/callback`.
+
+### Signing out
+
+"Sign out" first ends the session in every tab of the browser. The tab with the
+button then asks the gateway for the provider's sign-out page
+(`GET /enroll/logout`) and goes there. A session that expires or is refused does
+not do this.
+
+- The user may have to confirm. Keycloak asks "Do you want to log out?", and its
+  session stays open until the user agrees. Until then, the next sign-in in that
+  browser needs no password.
+- On a computer joined to Entra ID, Entra ID may sign the user in again without
+  asking for credentials.
+- The sign-in page warns when the provider cannot be reached through the gateway
+  or offers no sign-out, and when the user comes back with the browser's Back
+  button.
+- The gateway does not revoke the session token. A copied token works until it
+  expires.
+- Tested with Keycloak 24 and headless Chrome. Not tested: Entra ID, Firefox and
+  Safari.
+
+To bring users back to this app afterwards:
+
+1. Register `<this app>/login` at the provider. In Keycloak, use "Valid post
+   logout redirect URIs". In Entra ID, add it as another redirect URI under the
+   platform "Web".
+2. Then set `PF_AUTH_OIDC_POST_LOGOUT_REDIRECT_URI` to the same address.
+
+Keep this order: Keycloak refuses the sign-out over an unregistered address, and
+its session stays open. Without the setting, users end on the provider's page.
+
+### Development
 
 For development, `./scripts/dev-setup.sh` starts Keycloak with test users and
 prints the settings for the gateway. Safari refuses the sign-in cookie over
 plain HTTP; use Chrome, Edge or Firefox.
+
+A Keycloak that was set up before `http://localhost:5173/login` was in the realm
+file refuses this address after a sign-out. In the client `printforge-api`, under
+"Valid post logout redirect URIs", enter both `http://localhost:5173/login` and
+`http://localhost:8443/login`.
 
 ## Test
 
