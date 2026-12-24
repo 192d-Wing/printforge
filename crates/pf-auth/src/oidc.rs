@@ -3,12 +3,18 @@
 
 //! `OpenID Connect` sign-in: Authorization Code Flow with PKCE.
 //!
-//! **NIST 800-53 Rev 5:** IA-2, IA-8 — Identification and Authentication
+//! **NIST 800-53 Rev 5:** IA-2, IA-8 — Identification and Authentication, AC-12
+//! — Session Termination
 //!
 //! [`OidcClient::begin`] builds the URL that sends the browser to the identity
 //! provider, and [`OidcClient::finish`] turns the provider's answer into
 //! verified claims. Claims leave this module only after the ID token passed
 //! every check of `OpenID Connect` Core §3.1.3.7.
+//!
+//! [`OidcClient::end_session_url`] builds the URL that signs the browser out at
+//! the provider (`OpenID Connect` RP-Initiated Logout 1.0). It leaves out the
+//! recommended `id_token_hint`: the ID token holds the user's name and EDIPI,
+//! which must not be in a URL. The provider therefore asks the user first.
 //!
 //! The provider's endpoints and keys come from its discovery document
 //! (`OpenID Connect` Discovery 1.0), never from the token or the browser.
@@ -170,6 +176,9 @@ struct Metadata {
     authorization_endpoint: Url,
     token_endpoint: Url,
     jwks_uri: Url,
+    /// Not a `Url`, because a malformed value must not break the sign-in.
+    #[serde(default)]
+    end_session_endpoint: Option<serde_json::Value>,
     #[serde(default)]
     token_endpoint_auth_methods_supported: Option<Vec<String>>,
     #[serde(default)]
@@ -240,7 +249,7 @@ impl OidcClient {
     ///
     /// # Errors
     ///
-    /// Returns `AuthError::Configuration` if the issuer or redirect URL is not
+    /// Returns `AuthError::Configuration` if the issuer or a redirect URL is not
     /// secure or the CA file cannot be used.
     pub fn new(config: OidcConfig) -> Result<Self, AuthError> {
         let issuer = Url::parse(&config.issuer)
@@ -257,6 +266,17 @@ impl OidcClient {
             return Err(AuthError::Configuration(
                 "SC-8: the OIDC redirect URI must use https and have no fragment".to_string(),
             ));
+        }
+        if let Some(uri) = &config.post_logout_redirect_uri {
+            let uri = Url::parse(uri).map_err(|e| {
+                AuthError::Configuration(format!("invalid OIDC post-logout redirect URI: {e}"))
+            })?;
+            if !is_secure(&uri) || uri.fragment().is_some() {
+                return Err(AuthError::Configuration(
+                    "SC-8: the OIDC post-logout redirect URI must use https and have no fragment"
+                        .to_string(),
+                ));
+            }
         }
         if !config.scopes.iter().any(|s| s == "openid") {
             return Err(AuthError::Configuration(
@@ -299,6 +319,40 @@ impl OidcClient {
             .append_pair("code_challenge", &pkce_challenge(&pending.pkce_verifier))
             .append_pair("code_challenge_method", "S256");
         Ok((url, pending))
+    }
+
+    /// Where to send the browser to sign out at the provider. `None` if the
+    /// provider does not offer it.
+    ///
+    /// **NIST 800-53 Rev 5:** AC-12 — Session Termination
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OidcError::Unavailable`] if the provider cannot be read or
+    /// lists an address that must not be used.
+    pub async fn end_session_url(&self) -> Result<Option<Url>, OidcError> {
+        let provider = self.provider().await?;
+        let Some(endpoint) = &provider.metadata.end_session_endpoint else {
+            return Ok(None);
+        };
+        let mut url = endpoint
+            .as_str()
+            .and_then(|text| Url::parse(text).ok())
+            .ok_or_else(|| {
+                OidcError::Unavailable("the end_session_endpoint is not a URL".to_string())
+            })?;
+        self.check_endpoint(&url)?;
+
+        // RP-Initiated Logout §2: the client ID stands in for the ID token, so
+        // that the provider can check the return address. §2.1: the endpoint
+        // may have a query of its own, which stays.
+        let mut query = url.query_pairs_mut();
+        query.append_pair("client_id", &self.config.client_id);
+        if let Some(uri) = &self.config.post_logout_redirect_uri {
+            query.append_pair("post_logout_redirect_uri", uri);
+        }
+        drop(query);
+        Ok(Some(url))
     }
 
     /// Finish a sign-in: exchange the code and verify the ID token.
@@ -534,14 +588,7 @@ impl OidcClient {
             &metadata.token_endpoint,
             &metadata.jwks_uri,
         ] {
-            // Plain HTTP only works with a provider on this very host.
-            if !is_secure(endpoint)
-                || (endpoint.scheme() == "http" && !self.config.issuer.starts_with("http://"))
-            {
-                return Err(OidcError::Unavailable(
-                    "SC-8: the provider lists an endpoint without https".to_string(),
-                ));
-            }
+            self.check_endpoint(endpoint)?;
         }
 
         let set: KeySet = self.get_json(metadata.jwks_uri.as_str(), "key set").await?;
@@ -556,6 +603,21 @@ impl OidcClient {
             keys,
             fetched_at: Instant::now(),
         })
+    }
+
+    /// Refuse an endpoint that is not protected in transit.
+    ///
+    /// **NIST 800-53 Rev 5:** SC-8 — Transmission Confidentiality
+    fn check_endpoint(&self, endpoint: &Url) -> Result<(), OidcError> {
+        // Plain HTTP only works with a provider on this very host.
+        if !is_secure(endpoint)
+            || (endpoint.scheme() == "http" && !self.config.issuer.starts_with("http://"))
+        {
+            return Err(OidcError::Unavailable(
+                "SC-8: the provider lists an endpoint without https".to_string(),
+            ));
+        }
+        Ok(())
     }
 
     async fn get_json<T: DeserializeOwned>(&self, url: &str, what: &str) -> Result<T, OidcError> {

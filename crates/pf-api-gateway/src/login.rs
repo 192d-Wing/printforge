@@ -4,14 +4,15 @@
 //! Sign-in through an `OpenID Connect` provider.
 //!
 //! **NIST 800-53 Rev 5:** IA-2, IA-8 (Identification and Authentication),
-//! AC-2 (Account Management), AC-8 (System Use Notification), AU-2 (Event
-//! Logging)
+//! AC-2 (Account Management), AC-8 (System Use Notification), AC-12 (Session
+//! Termination), AU-2 (Event Logging)
 //!
 //! | Route | Purpose |
 //! |---|---|
 //! | `GET /enroll/banner` | The notice and consent banner |
 //! | `POST /enroll/login` | Accept the banner and get the provider's URL |
 //! | `POST /enroll/callback/oidc` | Trade the provider's answer for a session token |
+//! | `GET /enroll/logout` | Get the URL that signs the user out at the provider |
 //!
 //! The provider sends the browser back to a page of the web application, which
 //! posts the answer here. The session token is therefore never part of a URL.
@@ -286,6 +287,7 @@ pub fn login_routes(service: Arc<LoginService>) -> Router {
         .route("/banner", get(banner))
         .route("/login", post(start))
         .route("/callback/oidc", post(callback))
+        .route("/logout", get(logout))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(service)
 }
@@ -446,6 +448,34 @@ async fn callback(State(service): State<Arc<LoginService>>, req: Request<Body>) 
         // add attributes to this one.
         return with_cookie(response, &answer.state, "", 0);
     }
+    no_store(&mut response);
+    response
+}
+
+#[derive(Serialize)]
+struct LogoutResponse {
+    /// Where to send the browser, or `null` if the provider offers no sign-out.
+    redirect_url: Option<String>,
+}
+
+/// `GET /enroll/logout` — where the user can sign out at the provider.
+///
+/// Public, because the web application ends its own session first. The answer
+/// depends on nothing in the request, so nobody can choose where it leads.
+///
+/// **NIST 800-53 Rev 5:** AC-12 — Session Termination
+async fn logout(State(service): State<Arc<LoginService>>, req: Request<Body>) -> Response {
+    let request_id = request_id(&req);
+    let mut response = match service.oidc.end_session_url().await {
+        Ok(url) => Json(LogoutResponse {
+            redirect_url: url.map(Into::into),
+        })
+        .into_response(),
+        Err(e) => {
+            tracing::error!(%request_id, error = ?e, "cannot start a sign-out at the provider");
+            ApiError::service_unavailable(request_id).into_response()
+        }
+    };
     no_store(&mut response);
     response
 }

@@ -6,8 +6,11 @@
 // 3. This page posts the code to the gateway and gets a session token.
 //
 // The cookie only works if the gateway answers on the same origin as this page.
+//
+// Signing out goes the other way: the session here ends first, and then the
+// browser goes to the provider to end the session there.
 
-import { startSession } from './auth.ts';
+import { countSignOuts, endSession, getToken, startSession } from './auth.ts';
 
 /// Must match the redirect URI that the provider and the gateway know.
 export const CALLBACK_PATH = '/login/callback';
@@ -40,7 +43,7 @@ export class SignInError extends Error {
   }
 }
 
-async function call<T>(path: string, body?: unknown): Promise<T> {
+async function call<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, {
@@ -50,6 +53,7 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
     });
   } catch {
     throw new SignInError('unavailable');
@@ -82,6 +86,8 @@ export async function startSignIn(returnTo: string): Promise<string> {
   } catch {
     // The user then lands on the first page.
   }
+  // The new sign-in makes the warning about the last sign-out obsolete.
+  markEntry(false);
   return redirect_url;
 }
 
@@ -131,4 +137,86 @@ function takeReturnTo(): string {
   }
   // Only a page of this application.
   return path && /^\/(?![/\\])/.test(path) && !path.startsWith('/login') ? path : '/';
+}
+
+/// How far the sign-out at the provider got. `left` means that the browser was
+/// sent there, not that the user confirmed it.
+export type ProviderSignOut = 'idle' | 'starting' | 'left' | 'not_offered' | 'failed';
+
+/// Longest wait for the provider's address, in milliseconds.
+const SIGN_OUT_TIMEOUT = 10_000;
+
+/// Set in the state of the history entry from which the browser went to the
+/// provider. Going back usually loads the page afresh, and this is how it knows.
+/// The return from the provider is a new entry without it. Holds the number of
+/// sign-outs, so that a later sign-out makes it obsolete.
+const LEFT_KEY = 'pf_left';
+
+let providerSignOut: ProviderSignOut = cameBack() ? 'left' : 'idle';
+const signOutListeners = new Set<() => void>();
+
+export function getProviderSignOut(): ProviderSignOut {
+  return providerSignOut;
+}
+
+/// Be told when the sign-out at the provider gets further. Returns the way to
+/// stop. Not part of `subscribe` in auth.ts, whose listeners clear loaded data.
+export function subscribeProviderSignOut(listener: () => void): () => void {
+  signOutListeners.add(listener);
+  return () => signOutListeners.delete(listener);
+}
+
+function cameBack(): boolean {
+  try {
+    return !getToken() && history.state?.[LEFT_KEY] === countSignOuts();
+  } catch {
+    return false;
+  }
+}
+
+/// Mark the current history entry, or remove the mark. The rest of its state
+/// belongs to React Router.
+function markEntry(left: boolean): void {
+  try {
+    const { [LEFT_KEY]: marked, ...state } = history.state ?? {};
+    if (left) history.replaceState({ ...state, [LEFT_KEY]: countSignOuts() }, '');
+    else if (marked !== undefined) history.replaceState(state, '');
+  } catch {
+    // Only the warning after Back is lost.
+  }
+}
+
+function setProviderSignOut(next: ProviderSignOut): void {
+  providerSignOut = next;
+  signOutListeners.forEach((listener) => listener());
+}
+
+/// Sign out here and in every other tab, then go to the provider to sign out
+/// there. Only for the button: a session that expires leaves the provider alone.
+/// Never rejects; the sign-in page shows how it went.
+export async function signOut(): Promise<void> {
+  // First, so that nothing that fails below can keep the session open.
+  endSession('signed_out');
+  setProviderSignOut('starting');
+  try {
+    const { redirect_url } = await call<{ redirect_url?: string | null }>(
+      '/enroll/logout',
+      undefined,
+      AbortSignal.timeout(SIGN_OUT_TIMEOUT),
+    );
+    if (redirect_url === null) {
+      setProviderSignOut('not_offered');
+    } else if (redirect_url) {
+      // For Back: the state for a browser that kept this page, the mark for one
+      // that loads it afresh.
+      setProviderSignOut('left');
+      markEntry(true);
+      location.assign(redirect_url);
+    } else {
+      setProviderSignOut('failed');
+    }
+  } catch {
+    markEntry(false);
+    setProviderSignOut('failed');
+  }
 }

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { createServer, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { after, beforeEach, mock, test } from 'node:test';
 
 class MemoryStorage {
@@ -25,8 +27,10 @@ class FakeChannel {
 Object.defineProperty(globalThis, 'BroadcastChannel', { value: FakeChannel });
 local.setItem('pf_admin_token', 'pasted by an old version');
 
+const realFetch = globalThis.fetch;
+
 const auth = await import('../src/lib/auth.ts');
-const { finishSignIn, startSignIn } = await import('../src/lib/signIn.ts');
+const { finishSignIn, getProviderSignOut, signOut, startSignIn, subscribeProviderSignOut } = await import('../src/lib/signIn.ts');
 const { api } = await import('../src/lib/api.ts');
 
 /// Another document with the same storage: a reload or a duplicated tab.
@@ -179,4 +183,256 @@ test('a tab that was not loaded during a sign-out is signed out too', async () =
   auth.startSession('next', 60);
   const reloaded = await secondTab('next');
   assert.equal(reloaded.getToken(), 'next');
+});
+
+const LOGOUT = 'https://idp.example.mil/logout?client_id=printforge-api';
+
+/// Takes the place of the browser's `location`.
+let visited: string[] = [];
+let assign = (url: string) => void visited.push(url);
+Object.defineProperty(globalThis, 'location', {
+  value: { assign: (url: string) => assign(url) },
+  configurable: true,
+});
+
+/// The states that `action` goes through.
+async function statesDuring(action: () => Promise<void>): Promise<string[]> {
+  visited = [];
+  const states: string[] = [];
+  const stop = subscribeProviderSignOut(() => states.push(getProviderSignOut()));
+  await action();
+  stop();
+  return states;
+}
+
+test('signing out ends the session in every tab before the provider is contacted', async () => {
+  auth.startSession('t', 60);
+  const other = await secondTab('provider');
+  assert.equal(other.getToken(), 't');
+  const requests: unknown[] = [];
+  globalThis.fetch = async (path, init) => {
+    requests.push([path, init?.method, init?.headers, init?.body]);
+    assert.equal(auth.getToken(), null);
+    assert.equal(other.getToken(), null);
+    assert.equal(tab.getItem('pf_session'), null);
+    return new Response(JSON.stringify({ redirect_url: LOGOUT }));
+  };
+  const states = await statesDuring(signOut);
+  // No Authorization header.
+  assert.deepEqual(requests, [
+    ['/enroll/logout', 'GET', { Accept: 'application/json' }, undefined],
+  ]);
+  assert.deepEqual(states, ['starting', 'left']);
+  assert.deepEqual(visited, [LOGOUT]);
+  assert.equal(auth.getEndReason(), 'signed_out');
+  // Nothing about it is stored.
+  assert.equal(tab.data.size, 0);
+  assert.deepEqual([...local.data.keys()], ['pf_sign_outs']);
+});
+
+test('a provider without a sign-out page is not an error', async () => {
+  answer(200, { redirect_url: null });
+  auth.startSession('t', 60);
+  assert.deepEqual(await statesDuring(signOut), ['starting', 'not_offered']);
+  assert.deepEqual(visited, []);
+});
+
+test('the session ends even if the sign-out at the provider cannot start', async () => {
+  const cases: [number, unknown][] = [
+    [503, { request_id: 'r' }],
+    [404, ''],
+    [429, { request_id: 'r' }],
+    [200, '<!doctype html>'],
+    [200, {}],
+    [200, { redirect_url: '' }],
+  ];
+  for (const [status, body] of cases) {
+    answer(status, body);
+    auth.startSession('t', 60);
+    assert.deepEqual(await statesDuring(signOut), ['starting', 'failed'], `${status} ${body}`);
+    assert.equal(auth.getToken(), null);
+    assert.deepEqual(visited, []);
+  }
+
+  globalThis.fetch = async () => {
+    throw new TypeError('network error');
+  };
+  auth.startSession('t', 60);
+  assert.deepEqual(await statesDuring(signOut), ['starting', 'failed']);
+  assert.equal(auth.getToken(), null);
+
+  // The browser refuses the address.
+  const working = assign;
+  assign = () => {
+    throw new SyntaxError('bad address');
+  };
+  answer(200, { redirect_url: 'https://' });
+  auth.startSession('t', 60);
+  assert.deepEqual(await statesDuring(signOut), ['starting', 'left', 'failed']);
+  assert.equal(auth.getToken(), null);
+  assign = working;
+});
+
+test('a slow gateway is given up on, and a late answer does not move the browser', async () => {
+  const limit = new AbortController();
+  const timeout = mock.method(AbortSignal, 'timeout', () => limit.signal);
+  // Answers only when the wait is over, as a real fetch does.
+  globalThis.fetch = (_path, init) =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+    });
+  auth.startSession('t', 60);
+  const states = await statesDuring(async () => {
+    const done = signOut();
+    assert.equal(auth.getToken(), null);
+    assert.equal(getProviderSignOut(), 'starting');
+    limit.abort();
+    await done;
+  });
+  assert.deepEqual(timeout.mock.calls[0]?.arguments, [10_000]);
+  assert.deepEqual(states, ['starting', 'failed']);
+  assert.deepEqual(visited, []);
+  timeout.mock.restore();
+});
+
+test('a gateway that stalls is given up on, before and in the middle of its answer', async () => {
+  const stalls: ((response: ServerResponse) => void)[] = [
+    () => {},
+    (response) => {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.write(`{"redirect_url":"${LOGOUT}"`);
+    },
+  ];
+  const limit = AbortSignal.timeout.bind(AbortSignal);
+  const timeout = mock.method(AbortSignal, 'timeout', () => limit(200));
+  for (const stall of stalls) {
+    const server = createServer((_request, response) => stall(response));
+    await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready));
+    const { port } = server.address() as AddressInfo;
+    globalThis.fetch = (path, init) => realFetch(`http://127.0.0.1:${port}${String(path)}`, init);
+    auth.startSession('t', 60);
+    assert.deepEqual(await statesDuring(signOut), ['starting', 'failed']);
+    assert.equal(auth.getToken(), null);
+    assert.deepEqual(visited, []);
+    server.closeAllConnections();
+    server.close();
+  }
+  timeout.mock.restore();
+});
+
+test('only the button signs out at the provider', async () => {
+  answer(401, { request_id: 'r' });
+  const states = await statesDuring(async () => {
+    auth.startSession('t', 60);
+    auth.endSession('expired');
+
+    auth.startSession('t', 60);
+    await assert.rejects(api.alerts(), { status: 401 });
+
+    auth.startSession('t', 60);
+    (await secondTab('button')).endSession('signed_out');
+    assert.equal(auth.getToken(), null);
+  });
+  assert.deepEqual(states, []);
+  // The request of api.alerts().
+  assert.equal(sent.length, 1);
+  assert.notEqual(sent[0]?.path, '/enroll/logout');
+  assert.deepEqual(visited, []);
+});
+
+test('the sign-out at the provider does not count as a change of the session', async () => {
+  // App.tsx clears all loaded data on such a change, also the banner.
+  answer(200, { redirect_url: LOGOUT });
+  auth.startSession('t', 60);
+  let told = 0;
+  const stop = auth.subscribe(() => told++);
+  await signOut();
+  stop();
+  assert.equal(told, 1);
+});
+
+/// The current history entry, with what React Router keeps in it.
+const routerState = { usr: null, key: 'k1', idx: 3 };
+let entry: unknown = routerState;
+let replaceState = (state: unknown) => void (entry = structuredClone(state));
+Object.defineProperty(globalThis, 'history', {
+  value: {
+    get state() {
+      return entry;
+    },
+    replaceState: (state: unknown) => replaceState(state),
+  },
+  configurable: true,
+});
+
+/// What a page that is loaded afresh on the current entry knows.
+const freshLoad = async (name: string) =>
+  ((await import(`../src/lib/signIn.ts?${name}`)) as { getProviderSignOut: () => string })
+    .getProviderSignOut();
+
+async function leaveForProvider() {
+  entry = routerState;
+  answer(200, { redirect_url: LOGOUT });
+  auth.startSession('t', 60);
+  assert.deepEqual(await statesDuring(signOut), ['starting', 'left']);
+  assert.deepEqual(visited, [LOGOUT]);
+}
+
+test('a page loaded afresh after Back knows that the browser went to the provider', async () => {
+  await leaveForProvider();
+  // The router's state is still there, and nothing but a number was added.
+  const { pf_left, ...rest } = entry as Record<string, unknown>;
+  assert.deepEqual(rest, routerState);
+  assert.equal(typeof pf_left, 'number');
+  assert.equal(await freshLoad('back'), 'left');
+
+  // The provider sends the user to a new entry.
+  entry = null;
+  assert.equal(await freshLoad('returned'), 'idle');
+});
+
+test('a later sign-in or sign-out leaves no warning behind', async () => {
+  await leaveForProvider();
+  const marked = entry;
+
+  // A sign-in that does not start keeps the warning.
+  answer(503, { request_id: 'r' });
+  await assert.rejects(startSignIn('/'), { failure: 'unavailable' });
+  assert.equal(entry, marked);
+
+  answer(200, { redirect_url: 'https://idp.example.mil/authorize' });
+  await startSignIn('/');
+  assert.deepEqual(entry, routerState);
+  assert.equal(await freshLoad('signed-in'), 'idle');
+
+  // Signed in from another entry: the old one is still marked.
+  entry = marked;
+  auth.startSession('t', 60);
+  assert.equal(await freshLoad('session'), 'idle');
+  auth.endSession('signed_out');
+  assert.equal(await freshLoad('signed-out-again'), 'idle');
+});
+
+test('the entry is not marked when the browser stays', async () => {
+  const working = assign;
+  assign = () => {
+    throw new SyntaxError('bad address');
+  };
+  entry = routerState;
+  answer(200, { redirect_url: 'https://' });
+  auth.startSession('t', 60);
+  await signOut();
+  assign = working;
+  assert.equal(getProviderSignOut(), 'failed');
+  assert.deepEqual(entry, routerState);
+});
+
+test('a browser that refuses to mark the entry still goes to the provider', async () => {
+  const working = replaceState;
+  replaceState = () => {
+    throw new DOMException('too many calls', 'SecurityError');
+  };
+  await leaveForProvider();
+  assert.equal(entry, routerState);
+  replaceState = working;
 });

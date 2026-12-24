@@ -29,7 +29,13 @@ and commit convention for traceability.
 | AC-3 | Access Enforcement | pf-api-gateway | rbac.rs, middleware.rs | nist_ac3_ | sec(api-gateway) |
 | AC-7 | Unsuccessful Logon Attempts | pf-auth | pin.rs, lockout.rs | nist_ac7_ | sec(auth) |
 | AC-8 | System Use Notification | pf-api-gateway, pf-enroll-portal | login.rs, banner.rs | nist_ac8_ | sec(enroll-portal) |
+| AC-12 | Session Termination (sign-out at the identity provider only) | pf-auth, pf-api-gateway | oidc.rs, login.rs | nist_ac12_ | sec(auth) |
 | AC-17 | Remote Access | pf-api-gateway | tls.rs, mtls.rs | nist_ac17_ | sec(api-gateway) |
+
+AC-12: the tests show that the gateway gives the browser the provider's sign-out
+address, without personal data, and reports when it cannot. The provider ends its
+session, and may ask the user first. The gateway does not revoke its own session
+token, which stays valid until it expires.
 
 ## Audit and Accountability (AU)
 

@@ -56,6 +56,12 @@ pub struct OidcConfig {
     /// character by character.
     pub redirect_uri: String,
 
+    /// Page the provider sends the browser to after a sign-out, exactly as
+    /// registered with the `IdP`. Optional, because a provider may refuse the
+    /// whole sign-out over an address it does not know.
+    #[serde(default)]
+    pub post_logout_redirect_uri: Option<String>,
+
     /// Scopes to request (default: `["openid", "profile"]`).
     #[serde(default = "default_oidc_scopes")]
     pub scopes: Vec<String>,
@@ -89,6 +95,7 @@ impl OidcConfig {
     /// | `PF_AUTH_OIDC_CLIENT_ID` | Client ID |
     /// | `PF_AUTH_OIDC_CLIENT_SECRET` | Client secret, if the client has one |
     /// | `PF_AUTH_OIDC_REDIRECT_URI` | Page the provider sends the browser back to |
+    /// | `PF_AUTH_OIDC_POST_LOGOUT_REDIRECT_URI` | Page to return to after a sign-out, if registered with the provider |
     /// | `PF_AUTH_OIDC_SCOPES` | Scopes, separated by spaces |
     /// | `PF_AUTH_OIDC_EDIPI_CLAIM` | Claim that holds the EDIPI (default `edipi`) |
     /// | `PF_AUTH_OIDC_CA_FILE` | CAs for the provider's certificate |
@@ -120,6 +127,7 @@ impl OidcConfig {
             client_id: require("PF_AUTH_OIDC_CLIENT_ID")?,
             client_secret: get("PF_AUTH_OIDC_CLIENT_SECRET").map(SecretString::from),
             redirect_uri: require("PF_AUTH_OIDC_REDIRECT_URI")?,
+            post_logout_redirect_uri: get("PF_AUTH_OIDC_POST_LOGOUT_REDIRECT_URI"),
             scopes: get("PF_AUTH_OIDC_SCOPES").map_or_else(default_oidc_scopes, |v| {
                 v.split_whitespace().map(String::from).collect()
             }),
@@ -531,10 +539,33 @@ mod tests {
         // Not turned into "https://idp.example.mil/", which would never match.
         assert_eq!(cfg.issuer, "https://idp.example.mil");
         assert_eq!(cfg.edipi_claim, "edipi");
+        assert_eq!(cfg.post_logout_redirect_uri, None);
         for skip in 0..all.len() {
             let mut partial = all.to_vec();
             let (name, _) = partial.remove(skip);
             assert_eq!(oidc_from(&partial).unwrap_err().var, name);
+        }
+    }
+
+    #[test]
+    fn the_return_address_after_a_sign_out_is_trimmed_and_may_be_empty() {
+        for (value, expected) in [
+            (
+                " https://pf.example.mil/login\n",
+                Some("https://pf.example.mil/login"),
+            ),
+            ("", None),
+            (" \n", None),
+        ] {
+            let cfg = oidc_from(&[
+                ("PF_AUTH_OIDC_ISSUER_URL", "https://idp.example.mil"),
+                ("PF_AUTH_OIDC_CLIENT_ID", "printforge-api"),
+                ("PF_AUTH_OIDC_REDIRECT_URI", "https://pf.example.mil/cb"),
+                ("PF_AUTH_OIDC_POST_LOGOUT_REDIRECT_URI", value),
+            ])
+            .unwrap()
+            .unwrap();
+            assert_eq!(cfg.post_logout_redirect_uri.as_deref(), expected);
         }
     }
 

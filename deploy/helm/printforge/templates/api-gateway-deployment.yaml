@@ -60,6 +60,10 @@ spec:
               value: {{ required "apiGateway.login.oidc.clientId is required for sign-in" .oidc.clientId | quote }}
             - name: PF_AUTH_OIDC_REDIRECT_URI
               value: {{ required "apiGateway.login.oidc.redirectUri is required for sign-in" .oidc.redirectUri | quote }}
+            {{- if .oidc.postLogoutRedirectUri }}
+            - name: PF_AUTH_OIDC_POST_LOGOUT_REDIRECT_URI
+              value: {{ .oidc.postLogoutRedirectUri | quote }}
+            {{- end }}
             - name: PF_AUTH_OIDC_SCOPES
               value: {{ .oidc.scopes | quote }}
             - name: PF_AUTH_OIDC_EDIPI_CLAIM

@@ -47,6 +47,7 @@
       "protocol": "openid-connect",
       "attributes": {
         "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5173/login##http://localhost:8443/login",
         "access.token.lifespan": "3600",
         "client.session.idle.timeout": "1800"
       },

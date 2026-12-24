@@ -1,5 +1,6 @@
 import { NavLink, Outlet } from 'react-router-dom';
-import { decodeClaims, endSession, getToken } from '../lib/auth';
+import { decodeClaims, getToken } from '../lib/auth';
+import { signOut } from '../lib/signIn';
 
 const NAV = [
   { path: '/', label: 'Dashboard' },
@@ -44,7 +45,7 @@ export default function Layout() {
           <div className="font-mono truncate">{claims?.sub ?? 'unknown'}</div>
           <button
             // RequireAuth then shows the sign-in page.
-            onClick={() => endSession('signed_out')}
+            onClick={() => void signOut()}
             className="mt-2 w-full text-center text-red-300 hover:text-red-200"
           >
             Sign out

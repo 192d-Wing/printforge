@@ -55,7 +55,8 @@ function load(): Session | null {
   return null;
 }
 
-function countSignOuts(): number {
+/// Changes with every sign-out, in any tab.
+export function countSignOuts(): number {
   try {
     return Number(localStorage.getItem(SIGN_OUTS_KEY)) || 0;
   } catch {

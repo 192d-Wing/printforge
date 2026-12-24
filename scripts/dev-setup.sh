@@ -229,6 +229,7 @@ check_status() {
     echo "  export PF_AUTH_OIDC_ISSUER_URL=http://localhost:8180/realms/printforge"
     echo "  export PF_AUTH_OIDC_CLIENT_ID=printforge-api"
     echo "  export PF_AUTH_OIDC_REDIRECT_URI=http://localhost:5173/login/callback"
+    echo "  export PF_AUTH_OIDC_POST_LOGOUT_REDIRECT_URI=http://localhost:5173/login"
     echo "  export PF_GW_JWT_PRIVATE_KEY_FILE=$KEY_DIR/jwt-private-key"
     echo "  export PF_GW_JWT_PUBLIC_KEY_PEM=\"\$(cat $KEY_DIR/jwt-public-key)\""
     echo "  export RUST_LOG=info"
