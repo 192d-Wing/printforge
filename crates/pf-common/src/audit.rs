@@ -55,9 +55,10 @@ pub enum Outcome {
 /// Each variant maps to one or more NIST 800-53 controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EventKind {
-    // Authentication (IA-2, AC-7)
+    // Authentication (IA-2, AC-7, AC-12)
     AuthSuccess,
     AuthFailure,
+    SignedOut,
     CertValidationFailure,
     PinLockout,
 

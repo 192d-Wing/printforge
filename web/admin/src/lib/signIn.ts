@@ -7,8 +7,9 @@
 //
 // The cookie only works if the gateway answers on the same origin as this page.
 //
-// Signing out goes the other way: the session here ends first, and then the
-// browser goes to the provider to end the session there.
+// Signing out goes the other way: the session here ends first. Then the gateway
+// is told, for its audit log, and the browser goes to the provider to end the
+// session there.
 
 import { countSignOuts, endSession, getToken, startSession } from './auth.ts';
 
@@ -191,12 +192,30 @@ function setProviderSignOut(next: ProviderSignOut): void {
   signOutListeners.forEach((listener) => listener());
 }
 
+/// Tell the gateway who signed out, for its audit log (NIST AU-2). Nobody waits
+/// for this, and a failure changes nothing: the session here is already over.
+/// Not sent again, so that one sign-out is not recorded twice.
+async function recordSignOut(token: string): Promise<void> {
+  try {
+    await fetch('/api/v1/session/sign-out', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      // The browser is about to leave this page.
+      keepalive: true,
+    });
+  } catch {
+    // The gateway cannot be reached.
+  }
+}
+
 /// Sign out here and in every other tab, then go to the provider to sign out
 /// there. Only for the button: a session that expires leaves the provider alone.
 /// Never rejects; the sign-in page shows how it went.
 export async function signOut(): Promise<void> {
+  const token = getToken();
   // First, so that nothing that fails below can keep the session open.
   endSession('signed_out');
+  if (token) void recordSignOut(token);
   setProviderSignOut('starting');
   try {
     const { redirect_url } = await call<{ redirect_url?: string | null }>(

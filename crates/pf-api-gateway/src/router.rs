@@ -14,7 +14,7 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{Request, StatusCode};
 use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Extension, Router};
 use ipnet::IpNet;
 use pf_admin_ui::AdminState;
@@ -27,6 +27,7 @@ use crate::middleware::layers::{
 };
 use crate::middleware::rate_limit::RateLimiter;
 use crate::middleware::request_id::RequestIdLayer;
+use crate::routes::session::{SIGN_OUT_PATH, sign_out};
 use crate::server::AppState;
 
 /// Routes that are explicitly allowed without authentication.
@@ -68,6 +69,11 @@ pub fn build_router(state: AppState) -> Router {
             ))
             .layer(DefaultBodyLimit::max(state.config.max_body_size)),
     );
+
+    // Not under the layer that stores a record before a change: the session has
+    // already ended in the browser, so there is nothing to refuse, and a
+    // sign-out leaves one event instead of two.
+    limited = limited.route(SIGN_OUT_PATH, post(sign_out));
 
     // Mounted only when configured, so that the endpoints return 404 rather
     // than half-baked responses.

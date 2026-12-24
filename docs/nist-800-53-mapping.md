@@ -29,23 +29,29 @@ and commit convention for traceability.
 | AC-3 | Access Enforcement | pf-api-gateway | rbac.rs, middleware.rs | nist_ac3_ | sec(api-gateway) |
 | AC-7 | Unsuccessful Logon Attempts | pf-auth | pin.rs, lockout.rs | nist_ac7_ | sec(auth) |
 | AC-8 | System Use Notification | pf-api-gateway, pf-enroll-portal | login.rs, banner.rs | nist_ac8_ | sec(enroll-portal) |
-| AC-12 | Session Termination (sign-out at the identity provider only) | pf-auth, pf-api-gateway | oidc.rs, login.rs | nist_ac12_ | sec(auth) |
+| AC-12 | Session Termination (sign-out at the identity provider only) | pf-auth, pf-api-gateway, pf-audit | oidc.rs, login.rs, session.rs, event_catalog.rs | nist_ac12_ | sec(auth) |
 | AC-17 | Remote Access | pf-api-gateway | tls.rs, mtls.rs | nist_ac17_ | sec(api-gateway) |
 
 AC-12: the tests show that the gateway gives the browser the provider's sign-out
 address, without personal data, and reports when it cannot. The provider ends its
 session, and may ask the user first. The gateway does not revoke its own session
-token, which stays valid until it expires.
+token, which stays valid until it expires. A sign-out is not refused when it
+cannot be recorded.
 
 ## Audit and Accountability (AU)
 
 | ID | Control | Crate | Module | Test Prefix | Commit Scope |
 |----|---------|-------|--------|-------------|-------------|
-| AU-2 | Event Logging | pf-audit | event_catalog.rs | nist_au2_ | sec(audit) |
+| AU-2 | Event Logging | pf-audit, pf-api-gateway | event_catalog.rs, session.rs, layers.rs | nist_au2_ | sec(audit) |
 | AU-3 | Content of Audit Records | pf-common | audit.rs | nist_au3_ | sec(common) |
 | AU-6 | Audit Record Review | pf-audit | siem_export.rs | nist_au6_ | sec(audit) |
 | AU-9 | Protection of Audit Info | pf-audit | repository.rs | nist_au9_ | sec(audit) |
 | AU-12 | Audit Record Generation | pf-common | audit.rs (trait) | nist_au12_ | sec(common) |
+
+AU-2: the tests show that a sign-out reported with a valid session token leaves
+one `SignedOut` event that names the user. The web application reports it when
+the user presses "Sign out", without waiting or trying again, so a sign-out that
+does not reach the gateway is not recorded. Neither is a session that expires.
 
 ## Identification and Authentication (IA)
 

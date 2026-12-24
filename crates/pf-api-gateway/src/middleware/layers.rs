@@ -26,6 +26,7 @@ use crate::middleware::audit::{AuditSink, RequestAuditEntry};
 use crate::middleware::client_ip::client_ip;
 use crate::middleware::rate_limit::{RateLimitResult, RateLimiter};
 use crate::middleware::request_id::REQUEST_ID_HEADER;
+use crate::routes::session::SIGN_OUT_PATH;
 use crate::server::AppState;
 
 /// Logged in place of the path when no route matched.
@@ -289,6 +290,8 @@ fn event_kind(method: &Method, route: &str, status: StatusCode) -> EventKind {
         EventKind::JobReleased
     } else if *method == Method::DELETE && route == "/api/v1/jobs/{id}" {
         EventKind::JobPurged
+    } else if *method == Method::POST && route == SIGN_OUT_PATH {
+        EventKind::SignedOut
     } else if route == "/api/v1/accounting/reports/chargeback" {
         EventKind::ChargebackGenerated
     } else if status == StatusCode::FORBIDDEN {

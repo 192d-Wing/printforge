@@ -187,6 +187,8 @@ test('a tab that was not loaded during a sign-out is signed out too', async () =
 
 const LOGOUT = 'https://idp.example.mil/logout?client_id=printforge-api';
 
+const RECORD = '/api/v1/session/sign-out';
+
 /// Takes the place of the browser's `location`.
 let visited: string[] = [];
 let assign = (url: string) => void visited.push(url);
@@ -218,8 +220,9 @@ test('signing out ends the session in every tab before the provider is contacted
     return new Response(JSON.stringify({ redirect_url: LOGOUT }));
   };
   const states = await statesDuring(signOut);
-  // No Authorization header.
+  // Only the audit record names the user, and only in a header.
   assert.deepEqual(requests, [
+    [RECORD, 'POST', { Authorization: 'Bearer t' }, undefined],
     ['/enroll/logout', 'GET', { Accept: 'application/json' }, undefined],
   ]);
   assert.deepEqual(states, ['starting', 'left']);
@@ -228,6 +231,38 @@ test('signing out ends the session in every tab before the provider is contacted
   // Nothing about it is stored.
   assert.equal(tab.data.size, 0);
   assert.deepEqual([...local.data.keys()], ['pf_sign_outs']);
+});
+
+test('a sign-out is recorded once, and nothing waits for the record', async () => {
+  const records: RequestInit[] = [];
+  const outcomes: (() => Promise<Response>)[] = [
+    async () => new Response(null, { status: 204 }),
+    async () => new Response('', { status: 401 }),
+    async () => new Response('', { status: 503 }),
+    async () => {
+      throw new TypeError('network error');
+    },
+    () => new Promise(() => {}),
+  ];
+  for (const outcome of outcomes) {
+    records.length = 0;
+    globalThis.fetch = async (path, init) => {
+      if (path !== RECORD) return new Response(JSON.stringify({ redirect_url: LOGOUT }));
+      records.push(init!);
+      return outcome();
+    };
+    auth.startSession('t', 60);
+    assert.deepEqual(await statesDuring(signOut), ['starting', 'left']);
+    assert.deepEqual(visited, [LOGOUT]);
+    assert.equal(auth.getToken(), null);
+    assert.equal(auth.getEndReason(), 'signed_out');
+
+    // A second click finds no session.
+    await signOut();
+    assert.equal(records.length, 1);
+    // The request outlives the page.
+    assert.equal(records[0]?.keepalive, true);
+  }
 });
 
 test('a provider without a sign-out page is not an error', async () => {
@@ -337,6 +372,7 @@ test('only the button signs out at the provider', async () => {
   // The request of api.alerts().
   assert.equal(sent.length, 1);
   assert.notEqual(sent[0]?.path, '/enroll/logout');
+  assert.notEqual(sent[0]?.path, RECORD);
   assert.deepEqual(visited, []);
 });
 

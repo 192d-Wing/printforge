@@ -33,11 +33,16 @@ pub struct NistControlMapping {
 #[allow(clippy::too_many_lines)]
 pub fn nist_controls_for(kind: EventKind) -> &'static [NistControlMapping] {
     match kind {
-        // Authentication (IA-2, AC-7)
+        // Authentication (IA-2, AC-7, AC-12)
         EventKind::AuthSuccess | EventKind::AuthFailure => &[NistControlMapping {
             control_id: "IA-2",
             control_name: "Identification and Authentication",
             cef_severity: 5,
+        }],
+        EventKind::SignedOut => &[NistControlMapping {
+            control_id: "AC-12",
+            control_name: "Session Termination",
+            cef_severity: 3,
         }],
         EventKind::CertValidationFailure => &[NistControlMapping {
             control_id: "IA-5(2)",
@@ -174,6 +179,7 @@ mod tests {
         let all_kinds = [
             EventKind::AuthSuccess,
             EventKind::AuthFailure,
+            EventKind::SignedOut,
             EventKind::CertValidationFailure,
             EventKind::PinLockout,
             EventKind::UserCreated,
@@ -247,6 +253,12 @@ mod tests {
     fn nist_ia2_auth_events_map_to_ia2() {
         let controls = nist_controls_for(EventKind::AuthSuccess);
         assert_eq!(controls[0].control_id, "IA-2");
+    }
+
+    #[test]
+    fn nist_ac12_sign_out_maps_to_ac12() {
+        let controls = nist_controls_for(EventKind::SignedOut);
+        assert_eq!(controls[0].control_id, "AC-12");
     }
 
     #[test]
